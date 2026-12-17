@@ -802,6 +802,99 @@ test("gas clumps add three splats at each interval after reset", t => {
   assert.deepEqual(arrivals, [[14, 3], [27, 3], [40, 3], [53, 3]]);
 });
 
+function portraitLens(t) {
+  const lab = fixture(t, PRESETS.accretion.config);
+  lab.canvas.clientWidth = 390;
+  lab.canvas.clientHeight = 844;
+  lab.engine.resizeCanvas();
+  lab.engine.reset(PRESETS.accretion.physics);
+  return lab;
+}
+
+test("portrait clump distances and splat areas scale with the fitted hole", t => {
+  const { engine, uniforms } = portraitLens(t);
+  const { hole } = engine.scene;
+  const { clump } = hole.lens;
+  const aspect = 390 / 844;
+  uniforms.length = 0;
+  engine.feedClumps(clump.interval);
+  const centers = uniforms.filter(item => item.name === "center");
+  assert.equal(centers.length, 3);
+  for (const { value: [x, y] } of centers) {
+    const r = Math.hypot((x - hole.x) * aspect, y - hole.y) / (hole.radius * aspect);
+    assert.ok(r >= clump.reach[0] && r <= clump.reach[1]);
+  }
+  closeTo(uniforms.find(item => item.name === "radius").value, clump.radius * aspect ** 2);
+});
+
+test("a small portrait paint move splats velocity and dye at the fitted lens hit", t => {
+  const { engine, draws, uniforms } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  const aspect = 390 / 844;
+  const view = lensView({ aspect, tilt: 80, x: 0.42, y: 0.5, outer: 11 });
+  const hit = screenToPlane(buildLensTable(), view, { x: 0.5, y: 0.5, radius: 0.04 * aspect },
+    { inner: 3, outer: 11 }, 212 / 390, 1 - 424 / 844);
+  engine.beginPointer(pointer, 210, 424);
+  engine.movePointer(pointer, 212, 424, false);
+  assert.equal(pointer.moved, true);
+  draws.length = uniforms.length = 0;
+  engine.applyPointerInputs();
+  assert.equal(draws.filter(program => declares(program, "center")).length, 2);
+  const centers = uniforms.filter(item => item.name === "center");
+  assert.equal(centers.length, 2);
+  for (const { value: [x, y] } of centers) {
+    closeTo(x, hit.x);
+    closeTo(y, hit.y);
+  }
+});
+
+test("a one pixel portrait image seam restarts the wall stroke in both directions", t => {
+  const { engine } = portraitLens(t);
+  engine.tool = "wall";
+  const pointer = engine.mousePointer;
+  assert.equal(engine.pointerPosition(129, 422).order, 2);
+  assert.equal(engine.pointerPosition(130, 422).order, 1);
+  engine.beginPointer(pointer, 129, 422);
+  for (const x of [130, 129]) {
+    const hit = engine.pointerPosition(x, 422);
+    engine.movePointer(pointer, x, 422, false);
+    assert.equal(pointer.moved, false);
+    closeTo(pointer.strokeX, hit.x);
+    closeTo(pointer.strokeY, hit.y);
+    closeTo(pointer.dx, 0);
+    closeTo(pointer.dy, 0);
+  }
+});
+
+test("steep near band strokes survive 20 px at tilt 80 and 10 px at tilt 87", t => {
+  const { engine, canvas } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  engine.beginPointer(pointer, 210, 424);
+  engine.movePointer(pointer, 210, 444, false);
+  assert.equal(pointer.moved, true);
+  assert.ok(pointer.dy < -0.16);
+
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+  engine.resizeCanvas();
+  engine.setConfig({ tilt: 87 });
+  engine.beginPointer(pointer, 394, 400);
+  engine.movePointer(pointer, 394, 410, false);
+  assert.equal(pointer.moved, true);
+});
+
+test("same image jumps use aspect corrected distance and a fitted cutoff", t => {
+  const { engine } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  // The first move spans 6.35 radii with aspect correction, the second spans 17.1.
+  engine.beginPointer(pointer, 215, 422);
+  engine.movePointer(pointer, 295, 422, false);
+  assert.equal(pointer.moved, true);
+  engine.movePointer(pointer, 60, 422, false);
+  assert.equal(pointer.moved, false);
+  closeTo(pointer.strokeX, pointer.x);
+});
+
 test("the lens maps pointers to gas and restarts strokes across gaps and image jumps", t => {
   const { engine, draws } = fixture(t, PRESETS.accretion.config);
   engine.reset(PRESETS.accretion.physics);
@@ -856,6 +949,7 @@ test("bloom reads the lensed image before the final display", t => {
   assert.equal(show.framebuffer, null);
   assert.equal(show.textures.get(0), target.texture);
   assert.equal(show.textures.get(1), engine.targets.bloom[0].read.texture);
+  closeTo(show.program.uniforms.find(item => item.name === "holeAspect").value, 640 / 480);
   assert.equal(show.program.uniforms.find(item => item.name === "useBloom").value, 1);
   const steps = Math.min(engine.config.bloomIterations, engine.targets.bloom.length - 1);
   assert.ok(steps > 0);

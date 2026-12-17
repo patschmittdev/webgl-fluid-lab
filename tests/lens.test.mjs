@@ -163,7 +163,11 @@ test("blackbody colours span warm red to blue and the ramp is opaque", () => {
   for (let index = 3; index < ramp.length; index += 4) assert.equal(ramp[index], 255);
 });
 
-test("the lens shader uses the same capture distance and table layout", () => {
+test("the lens layer skips wall samples for rays held at the horizon", () => {
+  assert.match(OPTIONAL_SHADERS.lens, /float wallCover\s*=\s*r > 1\.02 \? wallAt\(place\.xy\) : 0\.0;/);
+});
+
+test("the lens shader source contains the capture and table constants", () => {
   for (const value of [String(CAPTURE), "256.0", "0.001", "0.98", "5.0"]) {
     assert.ok(OPTIONAL_SHADERS.lens.includes("= " + value + ";"));
   }

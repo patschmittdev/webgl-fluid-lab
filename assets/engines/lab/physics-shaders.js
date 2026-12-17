@@ -229,7 +229,7 @@ vec4 layer(vec3 place, vec2 axis, float side) {
   if (edge > 0.0) {
     seen = glow(r, gas(place.xy, axis), side) * edge;
   }
-  float wallCover = wallAt(place.xy);
+  float wallCover = r > 1.02 ? wallAt(place.xy) : 0.0;
   return vec4(mix(seen.rgb, vec3(WALL_LIGHT), wallCover), max(seen.a, wallCover));
 }
 

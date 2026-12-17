@@ -737,6 +737,7 @@ class LabEngine {
     pointer.moved = false;
     pointer.color = this.generateColor();
     if (!position) return;
+    pointer.order = position.order;
     pointer.x = position.x;
     pointer.y = position.y;
     pointer.dx = 0;
@@ -754,7 +755,12 @@ class LabEngine {
       return;
     }
     const aspect = this.canvas.width / this.canvas.height;
-    const jumped = this.lensActive() && Math.hypot((position.x - pointer.x) * aspect, position.y - pointer.y) > 0.12;
+    // Order catches image seams. Allow ten fitted radii because a steep 20 px phone stroke can span over nine.
+    const jumped = this.lensActive() && (
+      position.order !== pointer.order ||
+      Math.hypot((position.x - pointer.x) * aspect, position.y - pointer.y) > 10 * this.scene.hole.radius * this.holeFit()
+    );
+    pointer.order = position.order;
     if (!pointer.initialized || jumped) {
       pointer.initialized = true;
       pointer.x = pointer.strokeX = position.x;
