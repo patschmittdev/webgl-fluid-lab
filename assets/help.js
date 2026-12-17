@@ -5,6 +5,8 @@ export const FIELD_HELP = Object.freeze({
   inflow: "Speed of the flow that enters on the left and leaves on the right. 0 closes both sides.",
   buoyancy: "How hard warm fluid is pushed up and cool fluid down. 0 is off.",
   cooling: "How fast heat fades away.",
+  tilt: "Black hole only. Tips the disc away from you, from face on at 0 to nearly edge on at 87.",
+  beaming: "Black hole only. How much gas moving toward you brightens and whitens. 0 gives the even film look.",
   heat: "Heat added wherever you paint. 0 paints dye only.",
   simResolution: "Grid the flow is solved on. Higher shows finer swirls and costs more. Changing it clears the fluid and drawn walls.",
   dyeResolution: "Grid the dye is drawn on. Higher is sharper and costs more. Changing it clears the dye.",

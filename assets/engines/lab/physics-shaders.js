@@ -1,3 +1,8 @@
+import { CAPTURE } from "./light.js";
+import { LENS_TABLE, FLUX_PEAK } from "./lens.js";
+
+const number = value => Number.isInteger(value) ? value + ".0" : String(value);
+
 const header = `#version 300 es
 precision highp float;
 precision highp int;
@@ -116,6 +121,195 @@ float pressureAt(vec2 p, float center) {
 `;
 
 export const PHYSICS_SHADERS = {
+  lens: header + `
+uniform sampler2D dyeField;
+uniform sampler2D lensField;
+uniform sampler2D glowField;
+uniform vec3 lensView;
+uniform vec2 lensTilt;
+uniform vec2 lensDisc;
+uniform vec3 lensLight;
+uniform vec3 lensGas;
+uniform float lensPixel;
+
+const float PI = 3.14159265;
+const float CAPTURE = ${number(CAPTURE)};
+const float ROWS = ${number(LENS_TABLE.rows)};
+const float COLUMNS = ${number(LENS_TABLE.columns)};
+const float NEAREST = ${number(LENS_TABLE.nearest)};
+const float INSIDE = ${number(LENS_TABLE.inside)};
+const float OUTSIDE = ${number(LENS_TABLE.outside)};
+const float FLUX_PEAK = ${number(FLUX_PEAK)};
+const float WALL_LIGHT = 0.12;
+
+float tableAt(float b, float psi) {
+  float x = b / CAPTURE;
+  bool within = x < 1.0;
+  float top = within ? INSIDE : OUTSIDE;
+  float gap = clamp(abs(x - 1.0), NEAREST, top);
+  float part = log(gap / NEAREST) / log(top / NEAREST);
+  float middle = 0.5 * ROWS;
+  float row = within ? (middle - 1.0) * (1.0 - part) : middle + (middle - 1.0) * part;
+  float column = clamp(psi / (2.0 * PI), 0.0, 1.0) * (COLUMNS - 1.0);
+  return texture(lensField, (vec2(column, row) + 0.5) / vec2(COLUMNS, ROWS)).r;
+}
+
+vec3 hit(float b, vec2 n, float psi) {
+  float r = b / max(tableAt(b, psi), 0.0001);
+  float s = sin(psi);
+  float c = cos(psi);
+  vec2 direction = vec2(s * n.x, s * n.y * lensTilt.y - c * lensTilt.x);
+  return vec3(hole.xy + direction * r * hole.z / vec2(holeAspect, 1.0), r);
+}
+
+float hash(float v) {
+  return fract(sin(v * 127.1) * 43758.5453);
+}
+
+float bands(float r) {
+  float a = r * 2.3;
+  float b = r * 7.9 + 11.0;
+  float fa = fract(a);
+  float fb = fract(b);
+  fa = fa * fa * (3.0 - 2.0 * fa);
+  fb = fb * fb * (3.0 - 2.0 * fb);
+  return 0.4 + 0.42 * mix(hash(floor(a)), hash(floor(a) + 1.0), fa) + 0.18 * mix(hash(floor(b)), hash(floor(b) + 1.0), fb);
+}
+
+float discFlux(float r) {
+  float x = 2.0 * r;
+  float q = sqrt(x);
+  float lg = log((q + 1.7320508) * 0.7174389 / ((q - 1.7320508) * 4.1815405));
+  return max((q - 2.4494897 + 0.8660254 * lg) / ((x - 3.0) * x * x * q), 0.0) / FLUX_PEAK;
+}
+
+float gas(vec2 place, vec2 axis) {
+  float total = 0.0;
+  for (int i = 0; i < 4; i += 1) {
+    vec3 dye = max(textureLod(dyeField, place + axis * (float(i) - 1.5) * 0.25, 0.0).rgb, vec3(0.0));
+    total += max(dye.r, max(dye.g, dye.b));
+  }
+  return 0.25 * total;
+}
+
+vec2 footprint(vec2 place) {
+  vec2 across = dFdx(place);
+  vec2 down = dFdy(place);
+  vec2 axis = dot(across, across) > dot(down, down) ? across : down;
+  return axis * min(1.0, 0.02 / max(length(axis), 0.000001));
+}
+
+float wallAt(vec2 place) {
+  if (!hasSolids || place.x < 0.0 || place.x > 1.0 || place.y < 0.0 || place.y > 1.0) {
+    return 0.0;
+  }
+  vec2 grid = place / simTexel - 0.5;
+  vec2 cell = floor(grid);
+  vec2 f = fract(grid);
+  vec2 a = (cell + 0.5) * simTexel;
+  float bottom = mix(textureLod(obstacleField, a, 0.0).r, textureLod(obstacleField, a + vec2(simTexel.x, 0.0), 0.0).r, f.x);
+  float top = mix(textureLod(obstacleField, a + vec2(0.0, simTexel.y), 0.0).r, textureLod(obstacleField, a + simTexel, 0.0).r, f.x);
+  return smoothstep(0.2, 0.8, mix(bottom, top, f.y));
+}
+
+vec4 glow(float r, float amount, float side) {
+  float cover = 1.0 - exp(-lensGas.x * (lensGas.y * bands(r) + amount));
+  float g = sqrt(1.0 - 1.5 / r) / (1.0 + side * lensTilt.x * sqrt(0.5 / (r * r * r)));
+  float shift = pow(g, lensLight.x);
+  float flux = discFlux(r);
+  float temperature = clamp(lensLight.y * pow(flux, 0.25) * shift, 1000.0, 40000.0);
+  vec3 tint = textureLod(glowField, vec2(log(temperature / 1000.0) / log(40.0), 0.5), 0.0).rgb;
+  return vec4(tint * flux * shift * shift * shift * shift * cover, cover);
+}
+
+vec4 layer(vec3 place, vec2 axis, float side) {
+  float r = place.z;
+  float edge = smoothstep(lensDisc.x, lensDisc.x + 0.5, r) * (1.0 - smoothstep(0.78 * lensDisc.y, lensDisc.y, r));
+  vec4 seen = vec4(0.0);
+  if (edge > 0.0) {
+    seen = glow(r, gas(place.xy, axis), side) * edge;
+  }
+  float wallCover = wallAt(place.xy);
+  return vec4(mix(seen.rgb, vec3(WALL_LIGHT), wallCover), max(seen.a, wallCover));
+}
+
+void main() {
+  vec2 P = (uv - lensView.xy) * vec2(holeAspect, 1.0) / lensView.z;
+  float b = length(P);
+  vec2 n = P / max(b, 0.00001);
+  float psi = atan(lensTilt.y, -n.y * lensTilt.x);
+  vec3 near = hit(b, n, psi);
+  vec3 far = hit(b, n, psi + PI);
+  vec4 first = layer(near, footprint(near.xy), P.x);
+  vec4 second = layer(far, footprint(far.xy), P.x);
+  vec3 light = first.rgb + (1.0 - first.a) * second.rgb;
+  float clear = (1.0 - first.a) * (1.0 - second.a);
+  float width = max(0.012, 0.75 * lensPixel);
+  float offset = (b - 1.004 * CAPTURE) / width;
+  // Far outside the ring the shift for a fixed radius can be undefined.
+  if (abs(offset) < 6.0) {
+    light += clear * exp(-offset * offset) * lensGas.z * glow(4.8, 1.0, P.x).rgb;
+  }
+  float open = clear * smoothstep(CAPTURE - 0.5 * lensPixel, CAPTURE + 0.5 * lensPixel, b);
+  outputColor = vec4(light, open);
+}
+`,
+
+  lensShow: `#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+in vec2 uv;
+out vec4 outputColor;
+uniform sampler2D lensImage;
+uniform sampler2D bloomField;
+uniform bool useBloom;
+uniform float bloomIntensity;
+uniform float holeAspect;
+uniform vec3 lensView;
+uniform vec3 lensLight;
+uniform vec3 lensSky;
+uniform float lensWash;
+uniform vec3 background;
+uniform bool useTransparency;
+
+float hash2(vec2 v) {
+  return fract(sin(dot(v, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+vec3 stars(vec2 n, float b) {
+  float bent = b - lensSky.x * lensSky.x / max(b, 0.001);
+  vec2 q = n * bent * 1.3 + vec2(lensSky.y, 0.0);
+  vec2 cell = floor(q);
+  vec2 centre = 0.15 + 0.7 * vec2(hash2(cell + 17.0), hash2(cell + 31.0));
+  vec2 d = fract(q) - centre;
+  float star = step(0.7, hash2(cell)) * exp(-dot(d, d) * 1400.0) * (0.25 + 0.75 * hash2(cell + 5.0));
+  return lensSky.z * star * mix(vec3(1.0, 0.85, 0.7), vec3(0.75, 0.85, 1.0), hash2(cell + 9.0));
+}
+
+void main() {
+  vec2 P = (uv - lensView.xy) * vec2(holeAspect, 1.0) / lensView.z;
+  float b = length(P);
+  vec2 n = P / max(b, 0.00001);
+  vec4 seen = texture(lensImage, uv);
+  vec3 light = seen.rgb;
+  float open = seen.a;
+  if (useBloom) {
+    light += bloomIntensity * texture(bloomField, uv).rgb;
+  }
+  float peak = max(light.r, max(light.g, light.b));
+  float level = 1.0 - exp(-lensLight.z * peak);
+  vec3 shown = pow(light / max(peak, 0.00001) * level, vec3(0.4545));
+  shown = mix(shown, vec3(pow(level, 0.4545)), lensWash * level * level * level);
+  float lit = max(shown.r, max(shown.g, shown.b));
+  if (useTransparency) {
+    outputColor = vec4(shown, max(lit, 1.0 - open));
+  } else {
+    outputColor = vec4(shown + (background + stars(n, b)) * open * (1.0 - lit), 1.0);
+  }
+}
+`,
+
   transport: header + `
 uniform sampler2D velocityField;
 uniform sampler2D quantityField;
