@@ -17,6 +17,10 @@
         <button id="hide" aria-controls="panel" aria-expanded="true" type="button">Hide</button>
       </header>
       <p>Paint dye, draw walls, and explore heat and flow.</p>
+      <p id="browser-note" hidden>This lab does not work in Firefox yet. Use a Chromium-based browser such as Chrome or Edge.</p>
+      <script>
+        if (/\bFirefox\//.test(navigator.userAgent)) document.getElementById("browser-note").hidden = false;
+      </script>
 
       <div id="preset" class="preset-grid" role="group" aria-label="Presets"></div>
       <p id="preset-note" class="hint"></p>
