@@ -187,6 +187,8 @@ class LabEngine {
     this.wispTime = 0;
     this.edgeTurn = false;
     this.musicEnergy = null;
+    this.musicDrive = null;
+    this.collideKick = 0;
     this.touchPointers = new Map();
     this.mousePointer = makePointer(this.generateColor());
 
@@ -751,7 +753,9 @@ class LabEngine {
           sx * sin + py * cos + 0.5,
           sdx * cos - dy * sin,
           sdx * sin + dy * cos,
-          Array.isArray(color[0]) ? color[index % color.length] : color,
+          Array.isArray(color[0])
+            ? color[(this.musicMapping.splitPairs && this.musicEnergy !== null && color.length > 1 ? (mirror === 1 ? 0 : 1) : index) % color.length]
+            : color,
         );
       }
     }
@@ -830,23 +834,66 @@ class LabEngine {
     const aspect = this.canvas.width / this.canvas.height;
     const energy = this.musicEnergy;
     const spread = Math.min(1, 0.07 / Math.max(this.config.splatRadius, 0.01));
-    const gain = this.config.inverted ? 1 : (energy === null ? 9 : 3 + 6 * energy) * spread * (soft ? 0.7 : 1);
+    const forms = energy !== null && Boolean(this.musicMapping.kickForms);
+    const bass = forms && this.musicDrive !== null ? this.musicDrive : 0;
+    // Music-driven Collide dye is a little dimmer, and split across the stream sets of one burst.
+    const musicGain = forms ? (3 + 4 * energy) / Math.max(1, count) : 3 + 6 * energy;
+    const gain = this.config.inverted ? 1 : (energy === null ? 9 : musicGain) * spread * (soft ? 0.7 : 1);
     const saturation = energy === null ? 1 : 0.45 + 0.55 * energy;
+    // Kicks alternate today's clap form with a reversed-tangent offset form that meets on the spokes between.
+    const offsetForm = forms && !soft && this.collideKick % 2 === 1;
+    if (forms && !soft) {
+      this.collideKick += 1;
+    }
     for (let index = 0; index < count; index += 1) {
-      const angle = Math.PI / 2 + 0.24 + Math.random() * 0.1;
-      const distance = 0.2 + Math.random() * 0.06;
-      const speed = this.config.splatForce / 6 * (0.8 + 0.4 * Math.random()) * (soft ? 0.45 : 1);
+      const angle = offsetForm
+        ? Math.PI / 2 + 0.16 + Math.random() * 0.08
+        : Math.PI / 2 + 0.24 + Math.random() * 0.1;
+      // Sustained bass breathes the launch distance of music-driven Collide streams.
+      const distance = forms
+        ? 0.17 + 0.09 * bass + Math.random() * 0.05
+        : 0.2 + Math.random() * 0.06;
+      // One stream set per kick: stronger kicks launch faster instead of stacking more sets.
+      const pace = forms && !soft ? 0.8 + 0.6 * bass : 0.8 + 0.4 * Math.random();
+      const speed = this.config.splatForce / 6 * pace * (soft ? 0.45 : 1);
+      const tangent = offsetForm ? -0.85 : 0.85;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
+      const colors = [0, 1].map(() => this.generateColor(saturation).map((channel) => channel * gain));
+      if (forms && this.musicMapping.splitPairs) {
+        colors[1] = this.contrastingColor(colors[0]);
+      }
       this.injectNormalized(
         0.5 + distance * cos / aspect,
         0.5 + distance * sin,
-        speed * (0.5 * cos + 0.85 * sin),
-        speed * (0.5 * sin - 0.85 * cos),
-        [0, 1].map(() => this.generateColor(saturation).map((channel) => channel * gain)),
+        speed * (0.5 * cos + tangent * sin),
+        speed * (0.5 * sin - tangent * cos),
+        colors,
         this.symmetryAngle,
       );
     }
+  }
+
+  contrastingColor(color) {
+    const [hue, saturation, value] = rgbToHsv(color);
+    const palette = Array.isArray(this.config?.colorPalette) ? this.config.colorPalette : [];
+    if (palette.length > 1 && !this.config.inverted) {
+      // Pick the palette colour furthest around the wheel from the first stream.
+      let best = null;
+      let bestGap = -1;
+      for (const entry of palette) {
+        const candidate = parseHexColor(entry);
+        const gap = Math.abs(((rgbToHsv(candidate)[0] - hue + 1.5) % 1) - 0.5);
+        if (gap > bestGap) {
+          bestGap = gap;
+          best = candidate;
+        }
+      }
+      const peak = Math.max(...best);
+      return peak > 0 ? best.map((channel) => channel / peak * value) : best;
+    }
+    // Otherwise move about a third of the wheel away, keeping saturation and brightness.
+    return hsvToRgb((hue + 1 / 3) % 1, saturation, value);
   }
 
   edgeSplats(soft = false) {
@@ -1404,10 +1451,17 @@ class LabEngine {
         this.symmetryAngle = (this.symmetryAngle + dt * this.config.symmetrySpin * 0.4 * response.spin
           + (response.burst ? this.config.symmetrySpin * 0.035 : 0)) % (Math.PI * 2);
         this.musicEnergy = features && this.musicMapping.energy ? response.energy : null;
+        // Smoothed bass drives the Collide launch distance and kick speed.
+        this.musicDrive = this.musicEnergy === null ? null
+          : Math.max(0, Math.min(1, features.bass * settings.musicSensitivity));
+        if (!features) {
+          this.collideKick = 0;
+        }
         if (response.burst && this.musicMapping.bursts) {
           const radius = this.config.splatRadius;
           this.config.splatRadius = Math.max(0.01, Math.min(1, radius * (0.6 + features.bass * settings.musicSensitivity)));
-          this.burstSplats(this.musicMapping.bursts + (this.musicEnergy === null ? 0 : Math.round(2 * this.musicEnergy)));
+          const stack = this.musicEnergy === null || this.musicMapping.singleBurst ? 0 : Math.round(2 * this.musicEnergy);
+          this.burstSplats(this.musicMapping.bursts + stack);
           this.config.splatRadius = radius;
         }
         if (this.musicEnergy !== null) {
@@ -1417,7 +1471,8 @@ class LabEngine {
             const radius = this.config.splatRadius;
             this.config.splatRadius = Math.min(1, radius * 1.8);
             if (this.musicMapping.edges) {
-              this.edgeSplats(true);
+              // Collide: alternate the central ring and the edges again while music plays.
+              this.nextWisp(true);
             } else {
               this.burstSplats(1, true);
             }

@@ -231,6 +231,11 @@ PRESETS.collide = {
     automatic: true,
     radial: true,
     edges: true,
+    splitPairs: true,
+    kickForms: true,
+    singleBurst: true,
+    smoothBloom: true,
+    curl: 0.6,
     interval: 0.7,
     energy: [
       { splatRadius: 0.2, splatForce: 2200, densityDissipation: 0.45, velocityDissipation: 0.03, curl: 0, bloomIntensity: 0.4 },
