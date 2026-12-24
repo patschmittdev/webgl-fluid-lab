@@ -836,8 +836,9 @@ class LabEngine {
     const spread = Math.min(1, 0.07 / Math.max(this.config.splatRadius, 0.01));
     const forms = energy !== null && Boolean(this.musicMapping.kickForms);
     const bass = forms && this.musicDrive !== null ? this.musicDrive : 0;
-    // Music-driven Collide dye is a little dimmer, and split across the stream sets of one burst.
-    const musicGain = forms ? (3 + 4 * energy) / Math.max(1, count) : 3 + 6 * energy;
+    // A single kick replaces several overlapping bursts. Leave wisps and reduced flashes alone.
+    const kickBoost = !soft && !this.config.reduceFlashing ? 1.5 : 1;
+    const musicGain = forms ? (3 + 4 * energy) * kickBoost / Math.max(1, count) : 3 + 6 * energy;
     const gain = this.config.inverted ? 1 : (energy === null ? 9 : musicGain) * spread * (soft ? 0.7 : 1);
     const saturation = energy === null ? 1 : 0.45 + 0.55 * energy;
     // Kicks alternate today's clap form with a reversed-tangent offset form that meets on the spokes between.
@@ -880,17 +881,18 @@ class LabEngine {
     if (palette.length > 1 && !this.config.inverted) {
       // Pick the palette colour furthest around the wheel from the first stream.
       let best = null;
-      let bestGap = -1;
+      let bestGap = 0;
       for (const entry of palette) {
         const candidate = parseHexColor(entry);
-        const gap = Math.abs(((rgbToHsv(candidate)[0] - hue + 1.5) % 1) - 0.5);
+        const [candidateHue, , peak] = rgbToHsv(candidate);
+        if (peak === 0) continue;
+        const gap = Math.abs(((candidateHue - hue + 1.5) % 1) - 0.5);
         if (gap > bestGap) {
           bestGap = gap;
-          best = candidate;
+          best = candidate.map(channel => channel / peak * value);
         }
       }
-      const peak = Math.max(...best);
-      return peak > 0 ? best.map((channel) => channel / peak * value) : best;
+      if (best) return best;
     }
     // Otherwise move about a third of the wheel away, keeping saturation and brightness.
     return hsvToRgb((hue + 1 / 3) % 1, saturation, value);

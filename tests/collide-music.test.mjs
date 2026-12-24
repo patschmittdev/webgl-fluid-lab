@@ -310,6 +310,26 @@ test("Collide mirror pairs get contrasting colours while music plays", t => {
   assert.ok(near(Math.max(...a), Math.max(...b), 1e-9), "both streams keep the same brightness");
 });
 
+test("Collide keeps both mirrors visible with black swatches and no usable second hue", t => {
+  const { engine, uniforms } = collideEngine(t);
+  engine.musicEnergy = 0.5;
+  engine.musicHue = 0.3;
+  for (const palette of [["#000000", "#00ff00"], ["#000000", "#000000"], ["#00ff00", "#00ff00"]]) {
+    engine.config.colorPalette = palette;
+    uniforms.length = 0;
+    withRandom(7, () => engine.burstSplats(1));
+    const copies = injections(uniforms);
+    assert.equal(copies.length, COPIES);
+    const peak = Math.max(...copies[0].color);
+    assert.ok(peak > 0);
+    for (const { color } of copies) assert.ok(near(Math.max(...color), peak), palette.join(", "));
+  }
+  engine.config.colorPalette = ["#000000", "#00ff00", "#0000ff"];
+  assert.deepEqual(engine.contrastingColor([0, 0.5, 0]), [0, 0, 0.5]);
+  engine.config.colorPalette = ["#000000", "#00ff00"];
+  assert.ok(hueGap([0, 1, 0], engine.contrastingColor([0, 1, 0])) > 0.3);
+});
+
 test("Collide without music keeps colouring by rotational index", t => {
   const { engine, uniforms } = collideEngine(t);
   assert.equal(engine.musicEnergy, null);
@@ -464,19 +484,24 @@ test("sustained bass breathes the Collide launch distance", t => {
   }
 });
 
-test("Collide music dye gain is lowered and split across stream sets", t => {
-  const brightness = (energy, count) => {
-    const { engine, uniforms } = collideEngine(t);
+test("Collide restores single burst intensity while keeping reduced flashes and splitting dye", t => {
+  const brightness = (energy, count, reduceFlashing = false, soft = false) => {
+    const { engine, uniforms } = collideEngine(t, { reduceFlashing });
     engine.musicEnergy = energy;
     engine.musicDrive = 0.5;
     uniforms.length = 0;
-    engine.burstSplats(count);
+    engine.burstSplats(count, soft);
     return Math.max(...injections(uniforms)[0].color);
   };
   const spread = Math.min(1, 0.07 / PRESETS.collide.config.splatRadius);
-  const unit = brightness(0, 1) / (3 * spread);
-  assert.ok(near(brightness(1, 1) / (unit * spread), 7, 1e-6), "full energy gain is 7, was 9");
-  assert.ok(near(brightness(1, 2) / (unit * spread), 3.5, 1e-6), "two stream sets split the dye");
+  const unit = PRESETS.collide.config.brightness * 0.15;
+  for (const energy of [0, 0.5, 1]) {
+    const gain = 3 + 4 * energy;
+    assert.ok(near(brightness(energy, 1, true), unit * spread * gain), "reduced flashing keeps the original gain");
+    assert.ok(near(brightness(energy, 1, false, true), unit * spread * gain * 0.7), "soft wisps stay soft");
+    assert.ok(near(brightness(energy, 1), unit * spread * gain * 1.5), "one stronger burst");
+    assert.ok(near(brightness(energy, 2), brightness(energy, 1) / 2), "two stream sets split the dye");
+  }
   const { engine, uniforms } = collideEngine(t);
   uniforms.length = 0;
   engine.burstSplats(1);
