@@ -9,7 +9,7 @@ const LANGUAGE = new Set([
   ...TYPES.split("|"),
   "if", "for", "while", "return", "layout",
   "abs", "all", "any", "atan", "clamp", "cos", "cross", "distance", "dot", "equal", "exp", "floor", "fract",
-  "length", "lessThan", "log", "max", "min", "mix", "mod", "normalize", "pow", "sign", "sin", "smoothstep", "sqrt", "step",
+  "inversesqrt", "length", "lessThan", "log", "max", "min", "mix", "mod", "normalize", "pow", "sign", "sin", "smoothstep", "sqrt", "step",
   "texelFetch", "texture", "textureLod", "textureSize",
 ]);
 

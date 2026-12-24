@@ -47,8 +47,12 @@ export function createResolutionMonitor(lowerResolution) {
 }
 
 export function lowerResolutions(config) {
-  return {
+  const next = {
     simResolution: Math.min(config.simResolution, Math.max(128, config.simResolution / 2)),
     dyeResolution: Math.min(config.dyeResolution, Math.max(512, config.dyeResolution / 2)),
   };
+  if (Number.isFinite(config.holeResolution)) {
+    next.holeResolution = Math.min(config.holeResolution, Math.max(240, config.holeResolution / 2));
+  }
+  return next;
 }

@@ -124,6 +124,21 @@ test("imported palettes are cut to the number of swatches the panel allows", () 
   assert.deepEqual(normalizeConfig({ colorPalette: ["red", "#000000"] }), { colorPalette: ["#000000"] });
 });
 
+test("black hole controls clamp and share with the accretion preset", () => {
+  assert.deepEqual(normalizeConfig({ kerrSpin: 4, tilt: 1, doppler: -2, holeResolution: 40 }), {
+    kerrSpin: 0.99,
+    tilt: 4,
+    doppler: 0,
+    holeResolution: 240,
+  });
+  assert.deepEqual(normalizeConfig({ kerrSpin: "-0.2", holePerformance: 1 }), { holePerformance: true });
+  const state = decodeShareState(encodeShareState({ preset: "accretion", config: PRESETS.accretion.config, jet: false }));
+  assert.equal(state.preset, "accretion");
+  assert.equal(state.config.kerrSpin, 0.72);
+  assert.equal(state.config.tilt, 28);
+  assert.equal(decodeShareState(encodeShareState({ preset: "blackhole", config: { pressure: 0.95 } })).preset, "blackhole");
+});
+
 test("exported settings files load with their preset, and older flat files still load", () => {
   const saved = { preset: "flame", config: { pressure: 0.5, flameShading: true }, jet: true, autoSplats: 3 };
   assert.deepEqual(normalizeSharedState(JSON.parse(JSON.stringify(saved))), saved);

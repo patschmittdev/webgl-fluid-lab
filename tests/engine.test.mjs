@@ -174,7 +174,7 @@ test("original presets allocate no physics targets and keep their solver pass co
 
 test("all new presets and views draw without resource feedback", t => {
   const { engine } = fixture(t, PRESETS.blackhole.config);
-  for (const name of ["blackhole", "plume", "flame"]) {
+  for (const name of ["blackhole", "accretion", "plume", "flame"]) {
     engine.setConfig(PRESETS[name].config);
     engine.reset(PRESETS[name].physics);
     engine.step(1 / 60);
@@ -257,7 +257,7 @@ test("ink uses the display shader and skips glow even when enabled", t => {
 
 test("each preset adds a fixed number of solver passes", t => {
   const { engine, draws } = fixture(t, PRESETS.pavel.config);
-  const overhead = { pavel: 7, smoke: 7, ink: 7, blackhole: 9, plume: 11 };
+  const overhead = { pavel: 7, smoke: 7, ink: 7, blackhole: 9, accretion: 8, plume: 11 };
   for (const [name, passes] of Object.entries(overhead)) {
     engine.setConfig({ ...PHYSICS_DEFAULTS, ...PRESETS[name].config });
     engine.reset(PRESETS[name].physics ?? {});
@@ -705,4 +705,40 @@ test("a wall stops the rays that reach it until it is erased or cleared", t => {
   engine.step(1 / 60);
   assert.equal(buffers.length, built, "the rays are rebuilt only when something changes");
 });
+
+test("the black hole preset traces a Kerr picture, keeps other views on the fluid, and releases its target", t => {
+  const preset = PRESETS.accretion;
+  const { engine, uniforms, draws } = fixture(t, preset.config);
+  const last = name => uniforms.findLast(item => item.name === name).value;
+  engine.setConfig(preset.config);
+  engine.reset(preset.physics);
+  engine.step(1 / 60);
+  uniforms.length = 0;
+  draws.length = 0;
+  engine.render();
+  assert.ok(engine.targets.kerr, "the ray trace draws into its own target");
+  assert.equal(last("kerrSpin"), preset.config.kerrSpin);
+  assert.ok(last("kerrHorizon") < 2, "prograde spin shrinks the horizon");
+  assert.ok(last("kerrIsco") < 6, "prograde spin shrinks the inner orbit");
+  assert.equal(last("holeSteps"), 148);
+  assert.ok(draws.some(program => program.uniforms.some(item => item.name === "kerrImage")));
+  engine.setConfig({ holePerformance: true, kerrSpin: 0 });
+  uniforms.length = 0;
+  engine.render();
+  assert.equal(last("kerrSpin"), 0);
+  assert.equal(last("kerrHorizon"), 2);
+  assert.equal(last("kerrIsco"), 6);
+  assert.equal(last("holeSteps"), 96);
+  engine.setConfig({ view: "speed" });
+  engine.ensureTargets();
+  draws.length = 0;
+  engine.render();
+  assert.equal(engine.targets.kerr, null, "field views release the ray trace target");
+  assert.equal(draws.some(program => program.uniforms.some(item => item.name === "kerrImage")), false);
+  engine.setConfig({ ...PHYSICS_DEFAULTS, ...PRESETS.pavel.config });
+  engine.reset({});
+  engine.render();
+  assert.equal(engine.targets.kerr, null);
+});
+
 

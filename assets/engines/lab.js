@@ -1,12 +1,15 @@
 import { FRAGMENT_SHADERS, FULLSCREEN_VERTEX_SHADER } from "./lab/shaders.js";
 
 import { PHYSICS_SHADERS, RAY_VERTEX_SHADER, withSolidMask, withSolidDisplay } from "./lab/physics-shaders.js";
+import { KERR_SHADERS } from "./lab/kerr-shaders.js";
 import { buildRays } from "./lab/light.js";
+import { kerrCamera, screenToDisk, horizonRadius, iscoRadius } from "./lab/kerr.js";
 import { PHYSICS_DEFAULTS, MUSIC_DEFAULTS, VIEWS } from "../presets.js";
 import { createMusicResponse } from "../audio.js";
 
 export const OPTIONAL_SHADERS = {
   ...PHYSICS_SHADERS,
+  ...KERR_SHADERS,
   wallCurl: withSolidMask(FRAGMENT_SHADERS.curl),
   wallVorticity: withSolidMask(FRAGMENT_SHADERS.vorticity),
   wallDisplay: withSolidDisplay(FRAGMENT_SHADERS.display),
@@ -45,6 +48,15 @@ const DEFAULT_CONFIG = Object.freeze({
   sunrays: true,
   sunraysResolution: 196,
   sunraysWeight: 1,
+  kerrSpin: 0.72,
+  diskDensity: 1,
+  diskTurbulence: 0.7,
+  doppler: 0.85,
+  diskTemp: 1,
+  lensing: 1,
+  tilt: 28,
+  holeResolution: 640,
+  holePerformance: false,
 });
 
 const CONFIG_KEYS = new Set(Object.keys(DEFAULT_CONFIG));
@@ -161,8 +173,12 @@ class LabEngine {
       sunrays: null,
       obstacles: null,
       temperature: null,
+      kerr: null,
     };
     this.scene = {};
+    this.kerrScale = 1;
+    this.clumpTime = 0;
+    this.clumpSeed = 1;
     this.tool = "paint";
     this.wallsRequested = false;
     this.initializePhysics = false;
@@ -219,6 +235,7 @@ class LabEngine {
       this.deleteDyeTargets();
       this.deleteBloomTargets();
       this.deleteSunraysTargets();
+      this.deleteKerrTarget();
       this.deletePrograms();
       gl.deleteVertexArray(this.vao);
       throw error;
@@ -249,12 +266,67 @@ class LabEngine {
       this.gl.uniform1f(this.uniform(program, "holeAspect"), this.canvas.width / this.canvas.height);
       this.gl.uniform2f(this.uniform(program, "holeGlow"), (hole?.disc ?? 1) * fit, (hole?.glow ?? 0) * (1 + this.musicFlare));
     }
+    if (program.uniforms.has("kerrSpin")) {
+      const spin = this.config.kerrSpin;
+      this.gl.uniform1f(this.uniform(program, "kerrSpin"), spin);
+      this.gl.uniform1f(this.uniform(program, "kerrHorizon"), horizonRadius(spin));
+      this.gl.uniform1f(this.uniform(program, "kerrIsco"), iscoRadius(spin));
+      this.gl.uniform1f(this.uniform(program, "diskDensity"), this.config.diskDensity);
+      this.gl.uniform1f(this.uniform(program, "diskTurbulence"), this.config.diskTurbulence);
+      this.gl.uniform1f(this.uniform(program, "doppler"), this.config.doppler);
+      this.gl.uniform1f(this.uniform(program, "diskTemp"), this.config.diskTemp);
+      this.gl.uniform1f(this.uniform(program, "lensing"), this.config.lensing);
+      this.gl.uniform1f(this.uniform(program, "tilt"), this.config.tilt);
+      this.gl.uniform1f(this.uniform(program, "holeTime"), this.sourceTime ?? 0);
+      this.gl.uniform1f(this.uniform(program, "holeFlare"), this.musicFlare);
+      this.gl.uniform1f(this.uniform(program, "holeSteps"), this.kerrStepCount());
+    }
     this.gl.uniform1f(this.uniform(program, "velocityScale"), this.velocityScale());
     return program;
   }
 
+  kerrActive() {
+    return Boolean(this.scene.hole && this.scene.clumps) && this.config.view === "dye" && !this.config.inverted;
+  }
+
+  kerrStepCount() {
+    if (this.config.holePerformance) return 96;
+    return this.kerrScale < 0.7 ? 120 : 148;
+  }
+
+  kerrView() {
+    return kerrCamera({ aspect: this.canvas.width / this.canvas.height, tilt: this.config.tilt });
+  }
+
+  kerrTargetSize() {
+    const { gl } = this;
+    const shortSide = Math.min(gl.drawingBufferWidth, gl.drawingBufferHeight);
+    const cap = this.config.holePerformance ? Math.min(this.config.holeResolution, 420) : this.config.holeResolution;
+    const scale = this.config.holePerformance ? Math.min(this.kerrScale, 0.7) : this.kerrScale;
+    const height = Math.max(160, Math.round(Math.min(shortSide, cap) * scale));
+    const width = Math.max(160, Math.round(height * gl.drawingBufferWidth / Math.max(gl.drawingBufferHeight, 1)));
+    return { width, height };
+  }
+
+  deleteKerrTarget() {
+    this.deleteTarget(this.targets.kerr);
+    this.targets.kerr = null;
+  }
+
   holeFit() {
     return Math.min(1, this.canvas.width / this.canvas.height);
+  }
+
+  adaptKerrScale(dt) {
+    if (!this.kerrActive() || this.config.holePerformance) {
+      this.kerrScale = this.config.holePerformance ? 0.7 : 1;
+      return;
+    }
+    if (dt > 0.04) {
+      this.kerrScale = Math.max(0.45, this.kerrScale * 0.86);
+    } else if (dt < 0.02) {
+      this.kerrScale = Math.min(1, this.kerrScale + 0.015);
+    }
   }
 
   velocityScale() {
@@ -479,6 +551,17 @@ class LabEngine {
   }
 
   ensureEffectTargets() {
+    if (this.kerrActive()) {
+      const size = this.kerrTargetSize();
+      const target = this.targets.kerr;
+      if (!target || target.width !== size.width || target.height !== size.height) {
+        this.deleteKerrTarget();
+        this.targets.kerr = this.createTarget(size.width, size.height, this.gl.RGBA16F, this.gl.RGBA, this.gl.LINEAR);
+      }
+    } else if (this.targets.kerr) {
+      this.deleteKerrTarget();
+    }
+
     if (!this.config.inverted && this.config.bloom && this.config.view === "dye") {
       const size = this.resolution(this.config.bloomResolution);
       const base = this.targets.bloom[0];
@@ -489,7 +572,7 @@ class LabEngine {
       this.deleteBloomTargets();
     }
 
-    if (!this.config.inverted && this.config.sunrays && this.config.view === "dye") {
+    if (!this.config.inverted && this.config.sunrays && this.config.view === "dye" && !this.kerrActive()) {
       const size = this.resolution(this.config.sunraysResolution);
       const rays = this.targets.sunrays?.rays;
       if (!rays || rays.width !== size.width || rays.height !== size.height) {
@@ -527,6 +610,7 @@ class LabEngine {
         || key === "dyeResolution"
         || key === "bloomResolution"
         || key === "sunraysResolution"
+        || key === "holeResolution"
       ) {
         if (Number.isFinite(value) && value > 0 && value !== this.config[key]) {
           this.config[key] = value;
@@ -579,6 +663,7 @@ class LabEngine {
     this.deleteDyeTargets();
     this.deleteBloomTargets();
     this.deleteSunraysTargets();
+    this.deleteKerrTarget();
     this.deletePrograms();
     this.deleteRays();
     this.gl.deleteVertexArray(this.vao);
@@ -630,31 +715,47 @@ class LabEngine {
     };
   }
 
-  beginPointer(pointer, clientX, clientY) {
+  pointerPosition(clientX, clientY) {
     const position = this.canvasPosition(clientX, clientY);
+    if (!this.kerrActive() || !this.scene.hole) return position;
+    return screenToDisk(this.kerrView(), this.scene.hole, this.config.kerrSpin, position.x, position.y);
+  }
+
+  beginPointer(pointer, clientX, clientY) {
+    const position = this.pointerPosition(clientX, clientY);
     pointer.down = true;
-    pointer.initialized = true;
+    pointer.initialized = Boolean(position);
     pointer.moved = false;
+    pointer.color = this.generateColor();
+    if (!position) return;
     pointer.x = position.x;
     pointer.y = position.y;
     pointer.dx = 0;
     pointer.dy = 0;
-    pointer.color = this.generateColor();
     pointer.strokeX = position.x;
     pointer.strokeY = position.y;
     pointer.moved = this.tool !== "paint";
   }
 
   movePointer(pointer, clientX, clientY, hover) {
-    const position = this.canvasPosition(clientX, clientY);
-    if (!pointer.initialized) {
+    const position = this.pointerPosition(clientX, clientY);
+    if (!position) {
+      pointer.initialized = false;
+      pointer.moved = false;
+      return;
+    }
+    const aspect = this.canvas.width / this.canvas.height;
+    const jumped = this.kerrActive() && pointer.initialized
+      && Math.hypot((position.x - pointer.x) * aspect, position.y - pointer.y) > 0.18;
+    if (!pointer.initialized || jumped) {
       pointer.initialized = true;
-      pointer.x = position.x;
-      pointer.y = position.y;
+      pointer.x = pointer.strokeX = position.x;
+      pointer.y = pointer.strokeY = position.y;
+      pointer.dx = pointer.dy = 0;
+      pointer.moved = false;
       return;
     }
 
-    const aspect = this.canvas.width / this.canvas.height;
     let dx = position.x - pointer.x;
     let dy = position.y - pointer.y;
     if (aspect < 1) dx *= aspect;
@@ -884,12 +985,16 @@ class LabEngine {
   reset(scene = this.scene) {
     this.scene = structuredClone(scene);
     this.sourceTime = 0;
+    this.clumpTime = 0;
+    this.clumpSeed = 1;
+    this.kerrScale = 1;
     this.wallsRequested = false;
     this.deleteRays();
     this.deleteSimulationTargets();
     this.deleteDyeTargets();
     this.deleteBloomTargets();
     this.deleteSunraysTargets();
+    this.deleteKerrTarget();
     this.ensureTargets();
     this.mousePointer.moved = false;
     this.touchPointers.clear();
@@ -1129,6 +1234,32 @@ class LabEngine {
     if (this.scene.rays && this.scene.hole) {
       this.feedRays(dt);
     }
+    if (this.scene.hole && this.scene.clumps) {
+      this.feedClumps(dt);
+    }
+  }
+
+  feedClumps(dt) {
+    const { hole, clumps } = this.scene;
+    this.clumpTime += dt;
+    if (this.clumpTime < clumps.interval) return;
+    this.clumpTime -= clumps.interval;
+    const next = () => {
+      this.clumpSeed = (this.clumpSeed * 1664525 + 1013904223) >>> 0;
+      return this.clumpSeed / 4294967296;
+    };
+    const fit = this.holeFit();
+    const aspect = this.canvas.width / this.canvas.height;
+    const radius = (clumps.inner + (clumps.outer - clumps.inner) * next()) * fit;
+    const angle = next() * 2 * Math.PI;
+    const amount = clumps.strength * (0.4 + 0.6 * next());
+    this.addSplat(
+      this.targets.dye,
+      hole.x + radius * Math.cos(angle) / aspect,
+      hole.y + radius * Math.sin(angle),
+      [amount, amount * 0.72, amount * 0.38],
+      clumps.radius * fit,
+    );
   }
 
   deleteRays() {
@@ -1293,16 +1424,16 @@ class LabEngine {
     this.drawTo(null);
   }
 
-  renderBloom() {
+  renderBloom(source = this.targets.dye.read, flame = this.config.flameShading) {
     const { gl } = this;
     const chain = this.targets.bloom;
     if (!this.config.bloom || chain.length === 0) return null;
 
     gl.disable(gl.BLEND);
     let program = this.use("bloomPrefilter");
-    this.bindTexture(program, "dyeField", this.targets.dye.read, 0);
-    this.bindTexture(program, "temperatureField", this.targets.temperature?.read ?? this.targets.dye.read, 3);
-    gl.uniform1i(this.uniform(program, "flameShading"), this.config.flameShading ? 1 : 0);
+    this.bindTexture(program, "dyeField", source, 0);
+    this.bindTexture(program, "temperatureField", this.targets.temperature?.read ?? source, 3);
+    gl.uniform1i(this.uniform(program, "flameShading"), flame ? 1 : 0);
     gl.uniform1f(this.uniform(program, "threshold"), this.config.bloomThreshold);
     gl.uniform1f(this.uniform(program, "softKnee"), this.config.bloomSoftKnee);
     this.drawTo(chain[0].read);
@@ -1358,6 +1489,10 @@ class LabEngine {
       this.showRays(0.45);
       return;
     }
+    if (this.kerrActive()) {
+      this.renderKerr();
+      return;
+    }
     const bloom = this.config.inverted ? null : this.renderBloom();
     const sunrays = this.config.inverted ? null : this.renderSunrays();
     const program = this.use(this.targets.obstacles || this.scene.hole ? "wallDisplay" : "display");
@@ -1384,6 +1519,26 @@ class LabEngine {
     gl.uniform1i(this.uniform(program, "useSunrays"), sunrays ? 1 : 0);
     this.drawTo(null);
     this.showRays(1);
+  }
+
+  renderKerr() {
+    const { gl } = this;
+    const background = parseHexColor(this.config.backgroundColor);
+    gl.disable(gl.BLEND);
+    const target = this.targets.kerr;
+    let program = this.use("kerr");
+    this.bindTexture(program, "dyeField", this.targets.dye.read, 0);
+    this.drawTo(target);
+
+    const bloom = this.renderBloom(target, false);
+    program = this.use("kerrShow");
+    this.bindTexture(program, "kerrImage", target, 0);
+    this.bindTexture(program, "bloomField", bloom ?? target, 1);
+    gl.uniform1i(this.uniform(program, "useBloom"), bloom ? 1 : 0);
+    gl.uniform1f(this.uniform(program, "bloomIntensity"), this.config.bloomIntensity);
+    gl.uniform3f(this.uniform(program, "background"), ...background);
+    gl.uniform1i(this.uniform(program, "useTransparency"), this.config.transparent ? 1 : 0);
+    this.drawTo(null);
   }
 
   runFrame(dt, time) {
@@ -1449,6 +1604,7 @@ class LabEngine {
     this.lastTimestamp = timestamp;
     try {
       this.resizeCanvas();
+      this.adaptKerrScale(dt);
       this.runFrame(dt, timestamp / 1000);
     } catch (error) {
       this.stop();

@@ -6,6 +6,7 @@ import { CONTROL_HELP, FIELD_HELP, SWATCH_HELP, VIEW_HELP } from "./help.js";
 import {
   BOOL_FIELDS,
   DEFAULT_PRESET,
+  KERR_FIELDS,
   NUMBER_FIELDS,
   PRESETS,
   PHYSICS_DEFAULTS,
@@ -21,6 +22,7 @@ const MOBILE_CAP = {
   pressureIterations: 20,
   bloomResolution: 256,
   sunraysResolution: 196,
+  holeResolution: 480,
 };
 const state = loadState();
 const root = document.querySelector("#fluid-root");
@@ -36,7 +38,11 @@ let unbindCanvas;
 const resolutionMonitor = createResolutionMonitor(() => {
   const current = liveConfig();
   const lowered = lowerResolutions(current);
-  if (lowered.simResolution === current.simResolution && lowered.dyeResolution === current.dyeResolution) {
+  if (
+    lowered.simResolution === current.simResolution
+    && lowered.dyeResolution === current.dyeResolution
+    && (lowered.holeResolution ?? current.holeResolution) === current.holeResolution
+  ) {
     return false;
   }
   applyConfig(lowered);
@@ -348,6 +354,11 @@ function bindTooltips() {
 }
 
 function syncForm() {
+  const kerr = Boolean(currentPreset().physics?.clumps);
+  for (const key of KERR_FIELDS) {
+    const control = document.querySelector(`#${key}`);
+    (control?.closest(".field, .toggle") ?? control)?.toggleAttribute("hidden", !kerr);
+  }
   document.querySelectorAll("[data-preset]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.preset === state.preset));
   });

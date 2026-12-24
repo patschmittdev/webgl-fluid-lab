@@ -28,7 +28,8 @@ The page needs WebGL2 and the `EXT_color_buffer_float` extension. Without them i
 - **Smoke**: soft grey plumes.
 - **Flame**: a flame from a nozzle at the bottom, coloured by its own heat, white at the base through yellow and orange, with grey smoke where it has cooled.
 - **Ink**: ink on a light page. Thin strokes make a wash and overlapping inks darken.
-- **Black hole**: a flat slice through a black hole, seen from above. Rays of light enter from the left, and each one follows the path light takes around a black hole that does not spin. The outer rays bend and cross behind it, and the closer ones fall in. The two that pass just outside the capture distance are turned right round the hole and leave steeply. Near the hole the fluid swirls and carries light off the rays that reach it, which builds the glowing disc. The other views show the same scene: the swirl in Speed, the low pressure at its centre, and the disc warming in Temperature. Draw a wall and it casts a shadow, and bent rays reach part of the way into it. Only the paths are physical. The brightness, the colours and the disc are not.
+- **Black hole**: a spinning black hole seen from just above its disc. Each pixel traces a bent light path. The disc is a volume of plasma: hotter and denser toward the inner orbit, broken by turbulence, brighter on the side moving toward you, and dimmer where gravity redshifts it. The far side of the disc stands up over the shadow, a thin photon ring hugs the hole, and stars stretch into arcs. Spin runs from retrograde through Schwarzschild at zero. Paint adds gas on the disc, and a wall drawn there blocks the plasma. The other views show that gas from above. Paths, Doppler shift and the horizon follow the Kerr and Schwarzschild models. Colour and turbulence are chosen for the picture.
+- **Light paths**: a flat slice through a black hole, seen from above. Rays of light enter from the left, and each one follows the path light takes around a black hole that does not spin. The outer rays bend and cross behind it, and the closer ones fall in. The two that pass just outside the capture distance are turned right round the hole and leave steeply. Near the hole the fluid swirls and carries light off the rays that reach it, which builds the glowing disc. The other views show the same scene: the swirl in Speed, the low pressure at its centre, and the disc warming in Temperature. Draw a wall and it casts a shadow, and bent rays reach part of the way into it. Only the paths are physical. The brightness, the colours and the disc are not.
 - **Plume**: warm smoke rising from the bottom on buoyancy alone.
 - **Collide**: every splat is repeated around the centre, rotated and mirrored, inside the simulation. Mirrored pairs of streams run into each other and shoot outward. It is built for music.
 
@@ -39,7 +40,7 @@ Hover over any control, or focus it with the keyboard, for a one-line descriptio
 - **Paint, Wall, Erase**: drag on the canvas to add dye and push the fluid, draw solid walls, or rub walls out. Clear walls removes all of them. The black hole is not a wall and cannot be erased.
 - **View**: dye, speed, vorticity, pressure or temperature. Glow applies to the dye view only.
 - **Pause, Splats, Screenshot, Reset**: Reset clears the fluid and restores the current preset's settings. Screenshot saves the current view as a PNG.
-- **Colour, Glow, Paint, Physics, Simulation**: sliders and toggles, collapsed by default. Symmetry in Paint gives any preset Collide's repeated splats.
+- **Colour, Glow, Paint, Physics, Simulation**: sliders and toggles, collapsed by default. Symmetry in Paint gives any preset Collide's repeated splats. Black hole spin, disc, lensing and hole resolution appear only on the Black hole preset.
 - **Share**: export or import the preset and settings as JSON, or copy a link that opens the lab with the same preset and settings. Drawn walls are not included.
 
 Settings from a link or a JSON file are checked before use: unknown keys are dropped, numbers are clamped to the slider ranges, and colours must be `#rrggbb`. Only the splat count is kept between visits (in `localStorage`); a visit without a shared link starts on Pavel 2017.
@@ -70,11 +71,11 @@ No audio is bundled, uploaded or recorded, and the microphone is never used. **R
 
 ## Performance
 
-Presets start at the highest resolution the sliders allow (simulation 512, dye 2048). If the first two seconds average under 30 frames a second, both are halved, and halved again if needed, down to 128 and 512. The status line says when this happens. Phones start with lower caps.
+Presets start at the highest resolution the sliders allow (simulation 512, dye 2048). If the first two seconds average under 30 frames a second, both are halved, and halved again if needed, down to 128 and 512. The Black hole picture also drops its ray trace resolution when frames run long, and Black hole performance uses fewer light steps. The status line says when this happens. Phones start with lower caps.
 
 ## How it works
 
-Each frame the solver moves velocity and dye along the flow, strengthens small swirls, solves for pressure, and removes the part of the velocity that would compress the fluid. Optional passes add heat and buoyancy, solid walls, a left-to-right inlet and outlet, and a held swirl around the black hole. The black hole's rays are not fluid. Their paths are worked out when the preset starts, or when a wall changes, and drawn over the picture each frame. Near the hole their light is also fed into the dye, which the swirl carries round.
+Each frame the solver moves velocity and dye along the flow, strengthens small swirls, solves for pressure, and removes the part of the velocity that would compress the fluid. Optional passes add heat and buoyancy, solid walls, a left-to-right inlet and outlet, and a held swirl around the black hole. On Black hole the dye is the gas in the disc plane. The picture is a separate ray trace: each pixel follows a light path bent by spin and mass, gathers plasma along the way, then bloom and a filmic curve finish the frame. In Light paths the rays are not fluid. Their paths are worked out when the preset starts, or when a wall changes, and drawn over the picture each frame. Near the hole their light is also fed into the dye, which the swirl carries round.
 
 ```text
 index.html
@@ -92,6 +93,8 @@ assets/
     lab/shaders.js        core simulation and display shaders
     lab/physics-shaders.js  walls, through-flow, heat, black hole, field views
     lab/light.js            paths of light around the black hole
+    lab/kerr.js             horizon, ISCO and camera helpers for Black hole
+    lab/kerr-shaders.js     Kerr and Schwarzschild ray trace and tonemap
 tests/
 ```
 

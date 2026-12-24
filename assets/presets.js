@@ -44,6 +44,15 @@ export const PHYSICS_DEFAULTS = Object.freeze({
   throttle: 0.5,
   flameShading: false,
   view: "dye",
+  kerrSpin: 0.72,
+  diskDensity: 1,
+  diskTurbulence: 0.7,
+  doppler: 0.85,
+  diskTemp: 1,
+  lensing: 1,
+  tilt: 28,
+  holeResolution: 640,
+  holePerformance: false,
 });
 
 export const VIEWS = Object.freeze(["dye", "speed", "vorticity", "pressure", "temperature"]);
@@ -171,9 +180,45 @@ export const PRESETS = {
       backgroundColor: "#000000",
     },
   },
-  blackhole: {
+  accretion: {
     music: { flare: true },
     label: "Black hole",
+    note: "A spinning black hole with a hot plasma disc. Gravity bends the far side over the shadow.",
+    startJet: false,
+    physics: {
+      hole: { x: 0.5, y: 0.5, radius: 0.055, spin: 36, disc: 0.42, glow: 0.4 },
+      clumps: { interval: 0.28, strength: 0.55, radius: 0.0008, inner: 0.12, outer: 0.38 },
+    },
+    config: {
+      ...base,
+      ...PHYSICS_DEFAULTS,
+      simResolution: 512,
+      dyeResolution: 2048,
+      pressureIterations: 20,
+      pressure: 0.95,
+      curl: 0,
+      velocityDissipation: 3.2,
+      densityDissipation: 0.35,
+      splatRadius: 0.07,
+      bloom: true,
+      bloomIntensity: 0.48,
+      bloomThreshold: 0.58,
+      kerrSpin: 0.72,
+      diskDensity: 1,
+      diskTurbulence: 0.72,
+      doppler: 0.88,
+      diskTemp: 1,
+      lensing: 1,
+      tilt: 28,
+      holeResolution: 640,
+      holePerformance: false,
+      colorPalette: ["#ffd9a0", "#ff9a4d", "#bcd4ff"],
+      backgroundColor: "#020308",
+    },
+  },
+  blackhole: {
+    music: { flare: true },
+    label: "Light paths",
     note: "Rays of light bend around a black hole, and the ones that reach it build its disc. Draw a wall to cast a shadow.",
     startJet: false,
     physics: {
@@ -253,6 +298,18 @@ PRESETS.collide = {
 
 export const labDefault = { ...PHYSICS_DEFAULTS, ...PRESETS[DEFAULT_PRESET].config };
 
+export const KERR_FIELDS = [
+  "kerrSpin",
+  "diskDensity",
+  "diskTurbulence",
+  "doppler",
+  "diskTemp",
+  "lensing",
+  "tilt",
+  "holeResolution",
+  "holePerformance",
+];
+
 export const NUMBER_FIELDS = [
   ["musicSensitivity", "Sensitivity", 0, 2, 0.05, "music"],
   ["symmetry", "Symmetry", 0, 16, 1, "paint"],
@@ -261,6 +318,14 @@ export const NUMBER_FIELDS = [
   ["buoyancy", "Buoyancy", 0, 150, 1, "physics"],
   ["cooling", "Cooling", 0, 4, 0.05, "physics"],
   ["heat", "Paint heat", 0, 5, 0.1, "physics"],
+  ["kerrSpin", "Black hole spin", -0.99, 0.99, 0.01, "physics"],
+  ["diskDensity", "Disc density", 0.2, 2, 0.05, "physics"],
+  ["diskTurbulence", "Disc turbulence", 0, 1, 0.05, "physics"],
+  ["doppler", "Doppler beaming", 0, 1, 0.05, "physics"],
+  ["diskTemp", "Disc temperature", 0.4, 1.6, 0.05, "physics"],
+  ["lensing", "Lensing strength", 0.2, 1.6, 0.05, "physics"],
+  ["tilt", "Viewing angle", 4, 80, 1, "physics"],
+  ["holeResolution", "Hole resolution", 240, 1080, 40, "simulation"],
   ["simResolution", "Sim resolution", 32, 512, 32, "simulation"],
   ["dyeResolution", "Dye resolution", 128, 2048, 128, "simulation"],
   ["densityDissipation", "Density fade", 0, 4, 0.05, "simulation"],
@@ -287,4 +352,5 @@ export const BOOL_FIELDS = [
   ["transparent", "Transparent", "colour"],
   ["bloom", "Bloom", "glow"],
   ["sunrays", "Sunrays", "glow"],
+  ["holePerformance", "Black hole performance", "simulation"],
 ];
