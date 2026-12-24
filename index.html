@@ -17,6 +17,10 @@
         <button id="hide" aria-controls="panel" aria-expanded="true" type="button">Hide</button>
       </header>
       <p>Paint dye, draw walls, and explore heat and flow.</p>
+      <p id="browser-note" hidden>
+        Trouble starting in Firefox? Try Chrome or Edge.
+        <a href="https://github.com/patschmittdev/webgl-fluid-lab/issues/7">Firefox issue #7</a>
+      </p>
 
       <div id="preset" class="preset-grid" role="group" aria-label="Presets"></div>
       <p id="preset-note" class="hint"></p>
@@ -87,6 +91,18 @@
     <div id="paint-hint">Drag to paint</div>
     <div id="tooltip" role="tooltip" hidden></div>
     <button id="show-panel" aria-controls="panel" aria-expanded="true" type="button" class="fab hidden">Lab</button>
-    <script type="module" src="./assets/app.js"></script>
+    <script type="module" id="lab-app" src="./assets/app.js"></script>
+    <script>
+      // A failed module download never reaches the WebGL startup handler.
+      const browserNote = document.getElementById("browser-note");
+      if (/\bFirefox\//.test(navigator.userAgent)) {
+        document.getElementById("lab-app").addEventListener("error", () => {
+          browserNote.hidden = false;
+          document.getElementById("paint-hint").hidden = true;
+        });
+      } else {
+        browserNote.remove();
+      }
+    </script>
   </body>
 </html>

@@ -20,7 +20,7 @@ npx --yes serve . -p 4173
 
 Open `http://localhost:4173`. Opening `index.html` from disk will not work, because browsers do not load ES modules from `file://` URLs.
 
-The page needs WebGL2 and the `EXT_color_buffer_float` extension. Without them it shows a message instead of the simulation.
+The page needs WebGL2 and the `EXT_color_buffer_float` extension. If startup fails, the panel shows the error. [Firefox startup problems have been reported (#7)](https://github.com/patschmittdev/webgl-fluid-lab/issues/7). If you run into one, try Chrome or Edge.
 
 ## Presets
 

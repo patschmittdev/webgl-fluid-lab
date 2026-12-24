@@ -709,14 +709,20 @@ function startSimulation() {
 
 function showWebGLUnavailable(detail = "") {
   root.replaceChildren();
+  dismissHint();
+  const note = document.getElementById("browser-note");
   panel.innerHTML = `
     <header class="panel-head"><h1>WebGL unavailable</h1></header>
-    <p role="alert">This fluid simulation needs WebGL2 with floating-point render targets, but this browser or device could not provide them.</p>
+    <p role="alert">The simulation could not start. It needs WebGL2 with floating-point render targets.</p>
   `;
   if (detail) {
     const detailEl = document.createElement("p");
     detailEl.textContent = detail;
     panel.append(detailEl);
+  }
+  if (note) {
+    note.hidden = false;
+    panel.append(note);
   }
   panel.classList.remove("hidden");
   showPanel.classList.add("hidden");
