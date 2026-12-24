@@ -28,7 +28,8 @@ The page needs WebGL2 and the `EXT_color_buffer_float` extension. Without them i
 - **Smoke**: soft grey plumes.
 - **Flame**: a flame from a nozzle at the bottom, coloured by its own heat, white at the base through yellow and orange, with grey smoke where it has cooled.
 - **Ink**: ink on a light page. Thin strokes make a wash and overlapping inks darken.
-- **Black hole**: a flat slice through a black hole, seen from above. Rays of light enter from the left, and each one follows the path light takes around a black hole that does not spin. The outer rays bend and cross behind it, and the closer ones fall in. The two that pass just outside the capture distance are turned right round the hole and leave steeply. Near the hole the fluid swirls and carries light off the rays that reach it, which builds the glowing disc. The other views show the same scene: the swirl in Speed, the low pressure at its centre, and the disc warming in Temperature. Draw a wall and it casts a shadow, and bent rays reach part of the way into it. Only the paths are physical. The brightness, the colours and the disc are not.
+- **Black hole**: a black hole and the disc of gas around it, as a distant observer would see them from just above the disc. The gas is the fluid. It is simulated flat, in the plane of the disc, and each pixel follows the path light takes around a black hole that does not spin, back to the place in that plane it came from. That is why the far side of the disc stands up over the top of the hole, why a second image of the disc hangs below it, and why a thin ring hugs the shadow. Gas moving toward you is brighter and whiter than gas moving away. Paint to add gas where you point, and draw walls for it to flow around. Viewing angle and Doppler beaming are under Physics. The paths, the shape of the image, the shifts and the way brightness falls with distance are physical. The temperature is chosen for colour. A real disc is far hotter and would look blue-white. The stars are bent by a simpler rule than the disc, and the ring nearest the shadow is drawn separately. The other views show the disc from above.
+- **Light paths**: a flat slice through a black hole, seen from above. Rays of light enter from the left, and each one follows the path light takes around a black hole that does not spin. The outer rays bend and cross behind it, and the closer ones fall in. The two that pass just outside the capture distance are turned right round the hole and leave steeply. Near the hole the fluid swirls and carries light off the rays that reach it, which builds the glowing disc. The other views show the same scene: the swirl in Speed, the low pressure at its centre, and the disc warming in Temperature. Draw a wall and it casts a shadow, and bent rays reach part of the way into it. Only the paths are physical. The brightness, the colours and the disc are not.
 - **Plume**: warm smoke rising from the bottom on buoyancy alone.
 - **Collide**: every splat is repeated around the centre, rotated and mirrored, inside the simulation. Mirrored pairs of streams run into each other and shoot outward. It is built for music.
 
@@ -74,7 +75,9 @@ Presets start at the highest resolution the sliders allow (simulation 512, dye 2
 
 ## How it works
 
-Each frame the solver moves velocity and dye along the flow, strengthens small swirls, solves for pressure, and removes the part of the velocity that would compress the fluid. Optional passes add heat and buoyancy, solid walls, a left-to-right inlet and outlet, and a held swirl around the black hole. The black hole's rays are not fluid. Their paths are worked out when the preset starts, or when a wall changes, and drawn over the picture each frame. Near the hole their light is also fed into the dye, which the swirl carries round.
+Each frame the solver moves velocity and dye along the flow, strengthens small swirls, solves for pressure, and removes the part of the velocity that would compress the fluid. Optional passes add heat and buoyancy, solid walls, a left-to-right inlet and outlet, and a held swirl around the black hole. When Black hole first starts, the engine traces one ray per impact parameter and stores its distance along the path in a table. Each pixel reads the table twice to find the first two crossings of the disc plane.
+
+In Light paths the rays are separate from the fluid. Their paths are worked out when the preset starts, or when a wall changes, and drawn over the picture each frame. Near the hole their light is also fed into the dye, which the swirl carries round.
 
 ```text
 index.html
@@ -91,6 +94,7 @@ assets/
     lab.js                solver and GPU resources
     lab/shaders.js        core simulation and display shaders
     lab/physics-shaders.js  walls, through-flow, heat, black hole, field views
+    lab/lens.js             what a distant observer sees of the disc
     lab/light.js            paths of light around the black hole
 tests/
 ```
@@ -101,7 +105,7 @@ tests/
 npm test
 ```
 
-This needs Node.js and nothing else. The tests cover settings validation, the audio maths, and the order and inputs of the solver's passes against a stand-in for WebGL. They do not compile shaders or check what is drawn; that has to be done in a browser.
+This needs Node.js and nothing else. The tests cover settings validation, the audio maths, and the order and inputs of the solver's passes against a stand-in for WebGL. They also check the lens table against known limits. They do not compile shaders or check what is drawn; that has to be done in a browser.
 
 ## Credits
 

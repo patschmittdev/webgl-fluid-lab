@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { buildLensTable, lensView, screenToPlane } from "../assets/engines/lab/lens.js";
 import createEngine from "../assets/engines/lab.js";
 import { PRESETS, PHYSICS_DEFAULTS, VIEWS } from "../assets/presets.js";
 import { FRAGMENT_SHADERS } from "../assets/engines/lab/shaders.js";
@@ -8,6 +9,7 @@ import { normalizeConfig } from "../assets/config.js";
 function fixture(t, config) {
   const live = new Set();
   const draws = [];
+  const effectDraws = [];
   const uniforms = [];
   const textures = new Map();
   const buffers = [];
@@ -40,6 +42,8 @@ function fixture(t, config) {
   };
   const api = {
     TEXTURE0: 100,
+    TEXTURE4: 104,
+    TEXTURE5: 105,
     createShader: () => allocate("shader"),
     createProgram: () => allocate("program"),
     createTexture: () => allocate("texture"),
@@ -121,6 +125,9 @@ function fixture(t, config) {
         assert.ok(live.has(texture), "sampled texture is live: " + uniform.name);
         assert.notEqual(texture, framebuffer?.texture, "no framebuffer feedback: " + uniform.name);
       }
+      if (["lensField", "threshold", "lensImage"].some(name => declares(program, name))) {
+        effectDraws.push({ program, textures: new Map(textures), framebuffer });
+      }
       draws.push(program);
     },
   };
@@ -155,7 +162,7 @@ function fixture(t, config) {
     engine.destroy();
     assert.equal(live.size, 0, "all GPU resources released");
   });
-  return { engine, canvas, draws, live, uniforms, buffers };
+  return { engine, canvas, draws, live, uniforms, buffers, effectDraws };
 }
 
 test("original presets allocate no physics targets and keep their solver pass count", t => {
@@ -174,7 +181,7 @@ test("original presets allocate no physics targets and keep their solver pass co
 
 test("all new presets and views draw without resource feedback", t => {
   const { engine } = fixture(t, PRESETS.blackhole.config);
-  for (const name of ["blackhole", "plume", "flame"]) {
+  for (const name of ["blackhole", "accretion", "plume", "flame"]) {
     engine.setConfig(PRESETS[name].config);
     engine.reset(PRESETS[name].physics);
     engine.step(1 / 60);
@@ -257,7 +264,7 @@ test("ink uses the display shader and skips glow even when enabled", t => {
 
 test("each preset adds a fixed number of solver passes", t => {
   const { engine, draws } = fixture(t, PRESETS.pavel.config);
-  const overhead = { pavel: 7, smoke: 7, ink: 7, blackhole: 9, plume: 11 };
+  const overhead = { pavel: 7, smoke: 7, ink: 7, blackhole: 9, accretion: 8, plume: 11 };
   for (const [name, passes] of Object.entries(overhead)) {
     engine.setConfig({ ...PHYSICS_DEFAULTS, ...PRESETS[name].config });
     engine.reset(PRESETS[name].physics ?? {});
@@ -706,3 +713,290 @@ test("a wall stops the rays that reach it until it is erased or cleared", t => {
   assert.equal(buffers.length, built, "the rays are rebuilt only when something changes");
 });
 
+
+function declares(program, name) {
+  return program.uniforms.some(item => item.name === name);
+}
+
+function closeTo(actual, expected, tolerance = 1e-9) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} should be close to ${expected}`);
+}
+
+test("the first lens draw keeps the wall mask bound on unit 7", t => {
+  const { engine, effectDraws } = fixture(t, PRESETS.accretion.config);
+  engine.reset(PRESETS.accretion.physics);
+  engine.paintWall(0.4, 0.1, 0.4, 0.9, true);
+  assert.equal(engine.lens, null);
+  effectDraws.length = 0;
+  engine.render();
+  const { program, textures } = effectDraws[0];
+  assert.ok(declares(program, "lensField"));
+  assert.equal(program.uniforms.find(item => item.name === "obstacleField").value, 7);
+  assert.equal(textures.get(7), engine.targets.obstacles.read.texture);
+  assert.equal(textures.get(4), engine.lens.table.texture);
+  assert.equal(textures.get(5), engine.lens.glow.texture);
+});
+
+test("the lens follows viewing controls and music only in the normal dye view", t => {
+  const preset = PRESETS.accretion;
+  const { engine, draws, uniforms } = fixture(t, preset.config);
+  const last = name => uniforms.findLast(item => item.name === name).value;
+  const checkTilt = degrees => {
+    const angle = degrees * Math.PI / 180;
+    closeTo(last("lensTilt")[0], Math.sin(angle), 1e-12);
+    closeTo(last("lensTilt")[1], Math.cos(angle), 1e-12);
+  };
+  engine.reset(preset.physics);
+  engine.render();
+  assert.ok(declares(draws.at(-1), "lensView"));
+  assert.ok(declares(draws.at(-1), "lensImage"));
+  assert.ok(!draws.some(program => declares(program, "rayTravel")));
+  checkTilt(80);
+  [0.6, 3600, 1.8].forEach((value, index) => closeTo(last("lensLight")[index], value));
+  engine.setConfig({ tilt: 30, beaming: 1 });
+  engine.render();
+  checkTilt(30);
+  closeTo(last("lensLight")[0], 1);
+
+  for (const [view, inverted, field] of [["speed", false, "view"], ["dye", true, "useInk"]]) {
+    engine.setConfig({ view, inverted });
+    engine.render();
+    assert.ok(declares(draws.at(-1), field));
+    assert.ok(!declares(draws.at(-1), "lensView"));
+    assert.equal(engine.targets.lens, null);
+  }
+
+  engine.setConfig({ inverted: false, musicSensitivity: 1 });
+  engine.musicMapping = preset.music;
+  engine.readMusic = () => ({ bass: 1, mid: 0, treble: 0, overall: 1, brightness: 0, beat: false, timeSinceBeat: 1 });
+  engine.runFrame(1 / 60, 1);
+  closeTo(last("lensLight")[2], 2.7);
+  assert.ok(last("lensSky")[1] > 0);
+  engine.setConfig({ reduceFlashing: true });
+  engine.runFrame(1 / 60, 2);
+  closeTo(last("lensLight")[2], 1.8);
+  assert.equal(last("lensSky")[1], 0);
+
+  const tables = engine.lens;
+  engine.setConfig(PRESETS.blackhole.config);
+  engine.reset(PRESETS.blackhole.physics);
+  assert.equal(engine.lens, tables);
+  assert.equal(engine.targets.lens, null);
+  engine.step(1 / 60);
+  engine.render();
+  assert.equal(engine.targets.lens, null);
+  assert.ok(declares(draws.at(-1), "rayTravel"));
+});
+
+test("gas clumps add three splats at each interval after reset", t => {
+  const { engine, draws } = fixture(t, PRESETS.accretion.config);
+  engine.reset(PRESETS.accretion.physics);
+  const arrivals = [];
+  for (let step = 1; step <= 60; step += 1) {
+    draws.length = 0;
+    engine.step(1 / 60);
+    if (step === 1) assert.equal(draws.length, engine.config.pressureIterations + 8);
+    const splats = draws.filter(program => declares(program, "center"));
+    if (splats.length) arrivals.push([step, splats.length]);
+  }
+  assert.deepEqual(arrivals, [[14, 3], [27, 3], [40, 3], [53, 3]]);
+});
+
+function portraitLens(t) {
+  const lab = fixture(t, PRESETS.accretion.config);
+  lab.canvas.clientWidth = 390;
+  lab.canvas.clientHeight = 844;
+  lab.engine.resizeCanvas();
+  lab.engine.reset(PRESETS.accretion.physics);
+  return lab;
+}
+
+test("portrait clump distances and splat areas scale with the fitted hole", t => {
+  const { engine, uniforms } = portraitLens(t);
+  const { hole } = engine.scene;
+  const { clump } = hole.lens;
+  const aspect = 390 / 844;
+  uniforms.length = 0;
+  engine.feedClumps(clump.interval);
+  const centers = uniforms.filter(item => item.name === "center");
+  assert.equal(centers.length, 3);
+  for (const { value: [x, y] } of centers) {
+    const r = Math.hypot((x - hole.x) * aspect, y - hole.y) / (hole.radius * aspect);
+    assert.ok(r >= clump.reach[0] && r <= clump.reach[1]);
+  }
+  closeTo(uniforms.find(item => item.name === "radius").value, clump.radius * aspect ** 2);
+});
+
+test("a small portrait paint move splats velocity and dye at the fitted lens hit", t => {
+  const { engine, draws, uniforms } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  const aspect = 390 / 844;
+  const view = lensView({ aspect, tilt: 80, x: 0.42, y: 0.5, outer: 11 });
+  const hit = screenToPlane(buildLensTable(), view, { x: 0.5, y: 0.5, radius: 0.04 * aspect },
+    { inner: 3, outer: 11 }, 212 / 390, 1 - 424 / 844);
+  engine.beginPointer(pointer, 210, 424);
+  engine.movePointer(pointer, 212, 424, false);
+  assert.equal(pointer.moved, true);
+  draws.length = uniforms.length = 0;
+  engine.applyPointerInputs();
+  assert.equal(draws.filter(program => declares(program, "center")).length, 2);
+  const centers = uniforms.filter(item => item.name === "center");
+  assert.equal(centers.length, 2);
+  for (const { value: [x, y] } of centers) {
+    closeTo(x, hit.x);
+    closeTo(y, hit.y);
+  }
+});
+
+test("a one pixel portrait image seam restarts the wall stroke in both directions", t => {
+  const { engine } = portraitLens(t);
+  engine.tool = "wall";
+  const pointer = engine.mousePointer;
+  assert.equal(engine.pointerPosition(129, 422).order, 2);
+  assert.equal(engine.pointerPosition(130, 422).order, 1);
+  engine.beginPointer(pointer, 129, 422);
+  for (const x of [130, 129]) {
+    const hit = engine.pointerPosition(x, 422);
+    engine.movePointer(pointer, x, 422, false);
+    assert.equal(pointer.moved, false);
+    closeTo(pointer.strokeX, hit.x);
+    closeTo(pointer.strokeY, hit.y);
+    closeTo(pointer.dx, 0);
+    closeTo(pointer.dy, 0);
+  }
+});
+
+test("steep near band strokes survive 20 px at tilt 80 and 10 px at tilt 87", t => {
+  const { engine, canvas } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  engine.beginPointer(pointer, 210, 424);
+  engine.movePointer(pointer, 210, 444, false);
+  assert.equal(pointer.moved, true);
+  assert.ok(pointer.dy < -0.16);
+
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+  engine.resizeCanvas();
+  engine.setConfig({ tilt: 87 });
+  engine.beginPointer(pointer, 394, 400);
+  engine.movePointer(pointer, 394, 410, false);
+  assert.equal(pointer.moved, true);
+});
+
+test("same image jumps use aspect corrected distance and a fitted cutoff", t => {
+  const { engine } = portraitLens(t);
+  const pointer = engine.mousePointer;
+  // The first move spans 6.35 radii with aspect correction, the second spans 17.1.
+  engine.beginPointer(pointer, 215, 422);
+  engine.movePointer(pointer, 295, 422, false);
+  assert.equal(pointer.moved, true);
+  engine.movePointer(pointer, 60, 422, false);
+  assert.equal(pointer.moved, false);
+  closeTo(pointer.strokeX, pointer.x);
+});
+
+test("the lens maps pointers to gas and restarts strokes across gaps and image jumps", t => {
+  const { engine, draws } = fixture(t, PRESETS.accretion.config);
+  engine.reset(PRESETS.accretion.physics);
+  const pointer = engine.mousePointer;
+  const view = lensView({ aspect: 640 / 480, tilt: 80, x: 0.42, y: 0.5, outer: 11 });
+  const hit = screenToPlane(buildLensTable(), view, { x: 0.5, y: 0.5, radius: 0.04 }, { inner: 3, outer: 11 }, 0.2, 0.52);
+  engine.beginPointer(pointer, 128, 230.4);
+  closeTo(pointer.x, hit.x);
+  closeTo(pointer.y, hit.y);
+  closeTo(pointer.x, 0.3225, 0.001);
+  closeTo(pointer.y, 0.5929, 0.001);
+  engine.setConfig({ view: "speed" });
+  engine.beginPointer(pointer, 128, 230.4);
+  closeTo(pointer.x, 0.2);
+  closeTo(pointer.y, 0.52);
+
+  engine.setConfig({ view: "dye" });
+  engine.beginPointer(pointer, 268.8, 211.2);
+  assert.equal(pointer.initialized, false);
+  draws.length = 0;
+  engine.applyPointerInputs();
+  assert.equal(draws.length, 0);
+  engine.movePointer(pointer, 128, 230.4, false);
+  closeTo(pointer.strokeX, hit.x);
+  closeTo(pointer.strokeY, hit.y);
+  engine.movePointer(pointer, 409.6, 230.4, false);
+  closeTo(pointer.strokeX, 1 - hit.x);
+  assert.equal(pointer.moved, false);
+  closeTo(pointer.dx, 0);
+  closeTo(pointer.dy, 0);
+  engine.movePointer(pointer, 268.8, 211.2, false);
+  assert.equal(pointer.initialized, false);
+  assert.equal(pointer.moved, false);
+});
+
+test("bloom reads the lensed image before the final display", t => {
+  const { engine, draws, effectDraws } = fixture(t, PRESETS.accretion.config);
+  engine.reset(PRESETS.accretion.physics);
+  assert.equal(engine.targets.lens, null);
+  engine.setConfig({ flameShading: true, sunrays: true });
+  draws.length = 0;
+  effectDraws.length = 0;
+  engine.render();
+  const target = engine.targets.lens;
+  assert.equal(Math.min(target.width, target.height), 480);
+  assert.equal(engine.targets.sunrays, null);
+  const [lens, prefilter, show] = effectDraws;
+  assert.equal(lens.framebuffer, target.framebuffer);
+  assert.equal(lens.textures.get(0), engine.targets.dye.read.texture);
+  assert.equal(prefilter.textures.get(0), target.texture);
+  assert.equal(prefilter.program.uniforms.find(item => item.name === "flameShading").value, 0);
+  assert.equal(show.framebuffer, null);
+  assert.equal(show.textures.get(0), target.texture);
+  assert.equal(show.textures.get(1), engine.targets.bloom[0].read.texture);
+  closeTo(show.program.uniforms.find(item => item.name === "holeAspect").value, 640 / 480);
+  assert.equal(show.program.uniforms.find(item => item.name === "useBloom").value, 1);
+  const steps = Math.min(engine.config.bloomIterations, engine.targets.bloom.length - 1);
+  assert.ok(steps > 0);
+  const expected = ["lens", "bloomPrefilter", ...Array(steps).fill("bloomDownsample"), ...Array(steps).fill("bloomUpsample"), "lensShow"];
+  assert.equal(draws.length, expected.length);
+  expected.forEach((name, index) => assert.equal(draws[index], engine.programs.get(name).handle));
+
+  engine.setConfig({ bloom: false, transparent: true });
+  draws.length = 0;
+  effectDraws.length = 0;
+  engine.render();
+  assert.equal(draws.length, 2);
+  assert.equal(draws[0], lens.program);
+  assert.equal(draws[1], show.program);
+  assert.equal(effectDraws[1].textures.get(1), target.texture);
+  assert.equal(show.program.uniforms.find(item => item.name === "useBloom").value, 0);
+  assert.equal(show.program.uniforms.find(item => item.name === "useTransparency").value, 1);
+});
+
+test("high density lens targets track dye resolution and are freed on view changes", t => {
+  const { engine, canvas, live, uniforms } = fixture(t, PRESETS.accretion.config);
+  window.devicePixelRatio = 2;
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+  engine.resizeCanvas();
+  engine.reset(PRESETS.accretion.physics);
+  let previous = null;
+  for (const [dyeResolution, height] of [[2048, 1229], [1024, 614], [512, 480]]) {
+    engine.setConfig({ dyeResolution });
+    engine.render();
+    const target = engine.targets.lens;
+    assert.equal(target.height, height);
+    closeTo(uniforms.findLast(item => item.name === "lensPixel").value, 1 / (height * engine.lensView().scale));
+    if (previous) {
+      assert.ok(!live.has(previous.texture));
+      assert.ok(!live.has(previous.framebuffer));
+    }
+    previous = target;
+  }
+  for (const view of VIEWS.slice(1)) {
+    const target = engine.targets.lens;
+    engine.setConfig({ view });
+    engine.render();
+    assert.equal(engine.targets.lens, null);
+    assert.ok(!live.has(target.texture));
+    assert.ok(!live.has(target.framebuffer));
+    engine.setConfig({ view: "dye" });
+    engine.render();
+  }
+});

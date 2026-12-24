@@ -41,6 +41,8 @@ export const PHYSICS_DEFAULTS = Object.freeze({
   buoyancy: 0,
   cooling: 0.4,
   heat: 0,
+  tilt: 80,
+  beaming: 0.6,
   throttle: 0.5,
   flameShading: false,
   view: "dye",
@@ -171,9 +173,60 @@ export const PRESETS = {
       backgroundColor: "#000000",
     },
   },
-  blackhole: {
+  accretion: {
     music: { flare: true },
     label: "Black hole",
+    note: "A black hole as a distant observer sees it. The disc is the fluid, bent over the top by gravity. Paint to add gas.",
+    startJet: false,
+    jet: { x: 0.66 },
+    physics: {
+      hole: {
+        x: 0.5,
+        y: 0.5,
+        radius: 0.04,
+        spin: 42,
+        disc: 0.55,
+        glow: 0,
+        lens: {
+          x: 0.42,
+          y: 0.5,
+          inner: 3,
+          outer: 11,
+          peak: 3600,
+          exposure: 1.8,
+          wash: 0.5,
+          thickness: 1.5,
+          floor: 0.2,
+          ring: 0.5,
+          stars: 0.9,
+          einstein: 3.4,
+          drift: 0.05,
+          clump: { interval: 0.22, strength: 1, radius: 0.0006, reach: [3.4, 9] },
+        },
+      },
+    },
+    config: {
+      ...base,
+      ...PHYSICS_DEFAULTS,
+      simResolution: 512,
+      dyeResolution: 2048,
+      pressureIterations: 20,
+      pressure: 0.95,
+      curl: 0,
+      velocityDissipation: 4,
+      densityDissipation: 0.25,
+      splatRadius: 0.06,
+      bloom: true,
+      bloomIntensity: 0.5,
+      bloomThreshold: 0.6,
+      colorPalette: ["#ffd9a0", "#ff9a4d", "#bcd4ff"],
+      backgroundColor: "#020308",
+    },
+  },
+  // Keeps the id blackhole so that links shared before the lensed preset still open this scene.
+  blackhole: {
+    music: { flare: true },
+    label: "Light paths",
     note: "Rays of light bend around a black hole, and the ones that reach it build its disc. Draw a wall to cast a shadow.",
     startJet: false,
     physics: {
@@ -253,6 +306,8 @@ PRESETS.collide = {
 
 export const labDefault = { ...PHYSICS_DEFAULTS, ...PRESETS[DEFAULT_PRESET].config };
 
+export const LENS_FIELDS = ["tilt", "beaming"];
+
 export const NUMBER_FIELDS = [
   ["musicSensitivity", "Sensitivity", 0, 2, 0.05, "music"],
   ["symmetry", "Symmetry", 0, 16, 1, "paint"],
@@ -261,6 +316,8 @@ export const NUMBER_FIELDS = [
   ["buoyancy", "Buoyancy", 0, 150, 1, "physics"],
   ["cooling", "Cooling", 0, 4, 0.05, "physics"],
   ["heat", "Paint heat", 0, 5, 0.1, "physics"],
+  ["tilt", "Viewing angle", 0, 87, 1, "physics"],
+  ["beaming", "Doppler beaming", 0, 1, 0.05, "physics"],
   ["simResolution", "Sim resolution", 32, 512, 32, "simulation"],
   ["dyeResolution", "Dye resolution", 128, 2048, 128, "simulation"],
   ["densityDissipation", "Density fade", 0, 4, 0.05, "simulation"],

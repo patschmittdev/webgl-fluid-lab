@@ -1,6 +1,7 @@
 import { FRAGMENT_SHADERS, FULLSCREEN_VERTEX_SHADER } from "./lab/shaders.js";
 
 import { PHYSICS_SHADERS, RAY_VERTEX_SHADER, withSolidMask, withSolidDisplay } from "./lab/physics-shaders.js";
+import { buildLensTable, buildGlowRamp, lensView as viewOf, screenToPlane, LENS_TABLE } from "./lab/lens.js";
 import { buildRays } from "./lab/light.js";
 import { PHYSICS_DEFAULTS, MUSIC_DEFAULTS, VIEWS } from "../presets.js";
 import { createMusicResponse } from "../audio.js";
@@ -159,10 +160,14 @@ class LabEngine {
       curl: null,
       bloom: [],
       sunrays: null,
+      lens: null,
       obstacles: null,
       temperature: null,
     };
     this.scene = {};
+    this.lens = null;
+    this.clumpTime = 0;
+    this.clumpSeed = 1;
     this.tool = "paint";
     this.wallsRequested = false;
     this.initializePhysics = false;
@@ -246,11 +251,71 @@ class LabEngine {
       const fit = this.holeFit();
       this.gl.uniform3f(this.uniform(program, "hole"), hole?.x ?? 0, hole?.y ?? 0, (hole?.radius ?? 0) * fit);
       this.gl.uniform2f(this.uniform(program, "holeSpin"), (hole?.spin ?? 0) * this.velocityScale() * fit, (hole?.disc ?? 1) * fit);
-      this.gl.uniform1f(this.uniform(program, "holeAspect"), this.canvas.width / this.canvas.height);
+      if (!program.uniforms.has("lensView")) {
+        this.gl.uniform1f(this.uniform(program, "holeAspect"), this.canvas.width / this.canvas.height);
+      }
       this.gl.uniform2f(this.uniform(program, "holeGlow"), (hole?.disc ?? 1) * fit, (hole?.glow ?? 0) * (1 + this.musicFlare));
+    }
+    if (program.uniforms.has("lensView")) {
+      const { gl } = this;
+      const lens = this.scene.hole.lens;
+      const view = this.lensView();
+      gl.uniform1f(this.uniform(program, "holeAspect"), view.aspect);
+      gl.uniform3f(this.uniform(program, "lensView"), view.x, view.y, view.scale);
+      gl.uniform3f(this.uniform(program, "lensLight"), this.config.beaming, lens.peak, lens.exposure * (1 + 0.5 * this.musicFlare));
+      if (program.uniforms.has("lensField")) {
+        const tables = this.ensureLens();
+        this.bindTexture(program, "lensField", tables.table, 4);
+        this.bindTexture(program, "glowField", tables.glow, 5);
+        gl.uniform2f(this.uniform(program, "lensTilt"), view.sin, view.cos);
+        gl.uniform2f(this.uniform(program, "lensDisc"), lens.inner, lens.outer);
+        gl.uniform3f(this.uniform(program, "lensGas"), lens.thickness, lens.floor, lens.ring);
+      } else {
+        gl.uniform3f(this.uniform(program, "lensSky"), lens.einstein, this.config.reduceFlashing ? 0 : (this.sourceTime ?? 0) * lens.drift, lens.stars);
+        gl.uniform1f(this.uniform(program, "lensWash"), lens.wash);
+      }
     }
     this.gl.uniform1f(this.uniform(program, "velocityScale"), this.velocityScale());
     return program;
+  }
+
+  lensActive() {
+    return Boolean(this.scene.hole?.lens) && this.config.view === "dye" && !this.config.inverted;
+  }
+
+  lensView() {
+    const { x, y, outer } = this.scene.hole.lens;
+    return viewOf({ aspect: this.canvas.width / this.canvas.height, tilt: this.config.tilt, x, y, outer });
+  }
+
+  ensureLens() {
+    if (this.lens) return this.lens;
+    const { gl } = this;
+    const data = buildLensTable();
+    const upload = (internalFormat, width, height, format, type, pixels) => {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, pixels);
+      return { texture };
+    };
+    // Leave the wall mask on unit 7 intact on the first draw.
+    gl.activeTexture(gl.TEXTURE4);
+    const table = upload(gl.R16F, LENS_TABLE.columns, LENS_TABLE.rows, gl.RED, gl.FLOAT, data);
+    gl.activeTexture(gl.TEXTURE5);
+    const glow = upload(gl.RGBA8, 128, 1, gl.RGBA, gl.UNSIGNED_BYTE, buildGlowRamp(128));
+    this.lens = { table, glow, data };
+    return this.lens;
+  }
+
+  deleteLens() {
+    if (!this.lens) return;
+    this.gl.deleteTexture(this.lens.table.texture);
+    this.gl.deleteTexture(this.lens.glow.texture);
+    this.lens = null;
   }
 
   holeFit() {
@@ -478,7 +543,25 @@ class LabEngine {
     this.ensurePhysicsTargets();
   }
 
+  deleteLensTarget() {
+    this.deleteTarget(this.targets.lens);
+    this.targets.lens = null;
+  }
+
   ensureEffectTargets() {
+    if (this.lensActive()) {
+      const { gl } = this;
+      const shortSide = Math.min(gl.drawingBufferWidth, gl.drawingBufferHeight);
+      const size = this.resolution(Math.min(shortSide, Math.max(480, 0.6 * this.config.dyeResolution)));
+      const target = this.targets.lens;
+      if (!target || target.width !== size.width || target.height !== size.height) {
+        this.deleteLensTarget();
+        this.targets.lens = this.createTarget(size.width, size.height, gl.RGBA16F, gl.RGBA, gl.LINEAR);
+      }
+    } else if (this.targets.lens) {
+      this.deleteLensTarget();
+    }
+
     if (!this.config.inverted && this.config.bloom && this.config.view === "dye") {
       const size = this.resolution(this.config.bloomResolution);
       const base = this.targets.bloom[0];
@@ -489,7 +572,7 @@ class LabEngine {
       this.deleteBloomTargets();
     }
 
-    if (!this.config.inverted && this.config.sunrays && this.config.view === "dye") {
+    if (!this.config.inverted && this.config.sunrays && this.config.view === "dye" && !this.lensActive()) {
       const size = this.resolution(this.config.sunraysResolution);
       const rays = this.targets.sunrays?.rays;
       if (!rays || rays.width !== size.width || rays.height !== size.height) {
@@ -581,6 +664,8 @@ class LabEngine {
     this.deleteSunraysTargets();
     this.deletePrograms();
     this.deleteRays();
+    this.deleteLensTarget();
+    this.deleteLens();
     this.gl.deleteVertexArray(this.vao);
     this.touchPointers.clear();
     this.canvas.remove();
@@ -630,31 +715,61 @@ class LabEngine {
     };
   }
 
-  beginPointer(pointer, clientX, clientY) {
+  // In the lensed view the pointer acts where its ray meets the disc's plane.
+  pointerPosition(clientX, clientY) {
     const position = this.canvasPosition(clientX, clientY);
+    if (!this.lensActive()) return position;
+    const { hole } = this.scene;
+    return screenToPlane(
+      this.ensureLens().data,
+      this.lensView(),
+      { x: hole.x, y: hole.y, radius: hole.radius * this.holeFit() },
+      hole.lens,
+      position.x,
+      position.y,
+    );
+  }
+
+  beginPointer(pointer, clientX, clientY) {
+    const position = this.pointerPosition(clientX, clientY);
     pointer.down = true;
-    pointer.initialized = true;
+    pointer.initialized = Boolean(position);
     pointer.moved = false;
+    pointer.color = this.generateColor();
+    if (!position) return;
+    pointer.order = position.order;
     pointer.x = position.x;
     pointer.y = position.y;
     pointer.dx = 0;
     pointer.dy = 0;
-    pointer.color = this.generateColor();
     pointer.strokeX = position.x;
     pointer.strokeY = position.y;
     pointer.moved = this.tool !== "paint";
   }
 
   movePointer(pointer, clientX, clientY, hover) {
-    const position = this.canvasPosition(clientX, clientY);
-    if (!pointer.initialized) {
+    const position = this.pointerPosition(clientX, clientY);
+    if (!position) {
+      pointer.initialized = false;
+      pointer.moved = false;
+      return;
+    }
+    const aspect = this.canvas.width / this.canvas.height;
+    // Order catches image seams. Allow ten fitted radii because a steep 20 px phone stroke can span over nine.
+    const jumped = this.lensActive() && (
+      position.order !== pointer.order ||
+      Math.hypot((position.x - pointer.x) * aspect, position.y - pointer.y) > 10 * this.scene.hole.radius * this.holeFit()
+    );
+    pointer.order = position.order;
+    if (!pointer.initialized || jumped) {
       pointer.initialized = true;
-      pointer.x = position.x;
-      pointer.y = position.y;
+      pointer.x = pointer.strokeX = position.x;
+      pointer.y = pointer.strokeY = position.y;
+      pointer.dx = pointer.dy = 0;
+      pointer.moved = false;
       return;
     }
 
-    const aspect = this.canvas.width / this.canvas.height;
     let dx = position.x - pointer.x;
     let dy = position.y - pointer.y;
     if (aspect < 1) dx *= aspect;
@@ -884,12 +999,15 @@ class LabEngine {
   reset(scene = this.scene) {
     this.scene = structuredClone(scene);
     this.sourceTime = 0;
+    this.clumpTime = 0;
+    this.clumpSeed = 1;
     this.wallsRequested = false;
     this.deleteRays();
     this.deleteSimulationTargets();
     this.deleteDyeTargets();
     this.deleteBloomTargets();
     this.deleteSunraysTargets();
+    this.deleteLensTarget();
     this.ensureTargets();
     this.mousePointer.moved = false;
     this.touchPointers.clear();
@@ -1105,6 +1223,33 @@ class LabEngine {
     target.swap();
   }
 
+  // The swirl stretches each clump into a streak that shows the disc turning.
+  feedClumps(dt) {
+    const { hole } = this.scene;
+    const { clump } = hole.lens;
+    this.clumpTime += dt;
+    if (this.clumpTime < clump.interval) return;
+    this.clumpTime -= clump.interval;
+    const next = () => {
+      this.clumpSeed = (this.clumpSeed * 1664525 + 1013904223) >>> 0;
+      return this.clumpSeed / 4294967296;
+    };
+    const fit = this.holeFit();
+    const aspect = this.canvas.width / this.canvas.height;
+    const r = (clump.reach[0] + (clump.reach[1] - clump.reach[0]) * next() ** 1.4) * hole.radius * fit;
+    const angle = next() * 2 * Math.PI;
+    const amount = clump.strength * (0.35 + 0.65 * next());
+    for (const [turn, part] of [[-0.1, 0.5], [0, 1], [0.1, 0.5]]) {
+      this.addSplat(
+        this.targets.dye,
+        hole.x + r * Math.cos(angle + turn) / aspect,
+        hole.y + r * Math.sin(angle + turn),
+        [amount * part, amount * part, amount * part],
+        clump.radius * fit * fit,
+      );
+    }
+  }
+
   applySources(dt) {
     this.sourceTime = (this.sourceTime ?? 0) + dt;
     for (const emitter of this.scene.emitters ?? []) {
@@ -1125,6 +1270,9 @@ class LabEngine {
         const amount = [...source.velocity.map(value => value * this.velocityScale()), 0];
         this.applySource(this.targets.velocity, mode, { ...source, amount }, dt);
       }
+    }
+    if (this.scene.hole?.lens?.clump) {
+      this.feedClumps(dt);
     }
     if (this.scene.rays && this.scene.hole) {
       this.feedRays(dt);
@@ -1293,16 +1441,16 @@ class LabEngine {
     this.drawTo(null);
   }
 
-  renderBloom() {
+  renderBloom(source = this.targets.dye.read, flame = this.config.flameShading) {
     const { gl } = this;
     const chain = this.targets.bloom;
     if (!this.config.bloom || chain.length === 0) return null;
 
     gl.disable(gl.BLEND);
     let program = this.use("bloomPrefilter");
-    this.bindTexture(program, "dyeField", this.targets.dye.read, 0);
+    this.bindTexture(program, "dyeField", source, 0);
     this.bindTexture(program, "temperatureField", this.targets.temperature?.read ?? this.targets.dye.read, 3);
-    gl.uniform1i(this.uniform(program, "flameShading"), this.config.flameShading ? 1 : 0);
+    gl.uniform1i(this.uniform(program, "flameShading"), flame ? 1 : 0);
     gl.uniform1f(this.uniform(program, "threshold"), this.config.bloomThreshold);
     gl.uniform1f(this.uniform(program, "softKnee"), this.config.bloomSoftKnee);
     this.drawTo(chain[0].read);
@@ -1349,6 +1497,27 @@ class LabEngine {
     return targets.rays;
   }
 
+  renderLens() {
+    const { gl } = this;
+    const background = parseHexColor(this.config.backgroundColor);
+    gl.disable(gl.BLEND);
+    const target = this.targets.lens;
+    let program = this.use("lens");
+    this.bindTexture(program, "dyeField", this.targets.dye.read, 0);
+    gl.uniform1f(this.uniform(program, "lensPixel"), 1 / (target.height * this.lensView().scale));
+    this.drawTo(target);
+
+    const bloom = this.renderBloom(target, false);
+    program = this.use("lensShow");
+    this.bindTexture(program, "lensImage", target, 0);
+    this.bindTexture(program, "bloomField", bloom ?? target, 1);
+    gl.uniform1i(this.uniform(program, "useBloom"), bloom ? 1 : 0);
+    gl.uniform1f(this.uniform(program, "bloomIntensity"), this.config.bloomIntensity);
+    gl.uniform3f(this.uniform(program, "background"), ...background);
+    gl.uniform1i(this.uniform(program, "useTransparency"), this.config.transparent ? 1 : 0);
+    this.drawTo(null);
+  }
+
   render() {
     const { gl } = this;
     this.ensurePhysicsTargets();
@@ -1356,6 +1525,10 @@ class LabEngine {
     if (this.config.view !== "dye") {
       this.renderField();
       this.showRays(0.45);
+      return;
+    }
+    if (this.lensActive()) {
+      this.renderLens();
       return;
     }
     const bloom = this.config.inverted ? null : this.renderBloom();

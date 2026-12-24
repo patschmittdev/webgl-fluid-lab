@@ -136,3 +136,14 @@ test("exported settings files load with their preset, and older flat files still
     assert.equal(normalizeSharedState(input), null);
   }
 });
+
+test("lens controls clamp and links distinguish both black hole scenes", () => {
+  assert.deepEqual(normalizeConfig({ tilt: 200, beaming: -1 }), { tilt: 87, beaming: 0 });
+  assert.deepEqual(normalizeConfig({ tilt: "30", beaming: null }), {});
+  const state = decodeShareState(encodeShareState({ preset: "accretion", config: PRESETS.accretion.config, jet: false }));
+  assert.equal(state.preset, "accretion");
+  assert.equal(state.config.tilt, 80);
+  assert.equal(state.config.beaming, 0.6);
+  assert.equal(state.jet, false);
+  assert.equal(decodeShareState(encodeShareState({ preset: "blackhole", config: { pressure: 0.95 } })).preset, "blackhole");
+});

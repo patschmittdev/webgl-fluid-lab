@@ -6,6 +6,7 @@ import { CONTROL_HELP, FIELD_HELP, SWATCH_HELP, VIEW_HELP } from "./help.js";
 import {
   BOOL_FIELDS,
   DEFAULT_PRESET,
+  LENS_FIELDS,
   NUMBER_FIELDS,
   PRESETS,
   PHYSICS_DEFAULTS,
@@ -348,6 +349,10 @@ function bindTooltips() {
 }
 
 function syncForm() {
+  const lensed = Boolean(currentPreset().physics?.hole?.lens);
+  for (const key of LENS_FIELDS) {
+    document.querySelector(`#${key}`)?.closest(".field")?.toggleAttribute("hidden", !lensed);
+  }
   document.querySelectorAll("[data-preset]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.preset === state.preset));
   });
