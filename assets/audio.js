@@ -106,10 +106,16 @@ export function modulateConfig(config, mapping, features, bloomLevel = 0, energy
   return { ...config, ...normalizeConfig(changes) };
 }
 
+// Collide bloom: smoothed treble glow, capped so loud passages do not wash out.
+const COLLIDE_BLOOM_ATTACK = 0.08;
+const COLLIDE_BLOOM_RELEASE = 0.35;
+const COLLIDE_BLOOM_CAP = 0.95;
+
 export function createMusicResponse() {
   let lastBurst = -Infinity;
   let lastGlow = -Infinity;
   let bloomLevel = 0;
+  let smoothBloom = 0;
   let lastTime = null;
   let beatDensity = 0;
   let energy = 0;
@@ -118,6 +124,7 @@ export function createMusicResponse() {
       lastBurst = -Infinity;
       lastGlow = -Infinity;
       bloomLevel = 0;
+      smoothBloom = 0;
       lastTime = null;
       beatDensity = 0;
       energy = 0;
@@ -132,13 +139,22 @@ export function createMusicResponse() {
       bloomLevel = config.reduceFlashing ? 0 : features.treble;
       lastGlow = time;
     }
+    const smooth = Boolean(mapping.smoothBloom);
+    if (smooth) {
+      const target = config.reduceFlashing ? 0 : unit(features.treble);
+      smoothBloom = followEnvelope(smoothBloom, target, dt, COLLIDE_BLOOM_ATTACK, COLLIDE_BLOOM_RELEASE);
+    }
     const burst = features.beat && config.musicSensitivity > 0
       && time - lastBurst >= (config.reduceFlashing ? 0.5 : 1 / 3);
     if (burst) {
       lastBurst = time;
     }
+    let modulated = modulateConfig(config, mapping, features, config.reduceFlashing ? 0 : (smooth ? smoothBloom : bloomLevel), energy);
+    if (smooth && !config.reduceFlashing && config.musicSensitivity > 0 && modulated.bloomIntensity > COLLIDE_BLOOM_CAP) {
+      modulated = { ...modulated, bloomIntensity: COLLIDE_BLOOM_CAP };
+    }
     return {
-      config: modulateConfig(config, mapping, features, config.reduceFlashing ? 0 : bloomLevel, energy),
+      config: modulated,
       burst,
       hue: unit(features.brightness * config.musicSensitivity),
       spin: 1 + unit(features.overall * config.musicSensitivity) * 2,
