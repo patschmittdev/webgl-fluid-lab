@@ -166,6 +166,10 @@ button:hover, button:focus-visible {
   gap: 6px;
 }
 
+#browser-note a {
+  color: var(--accent);
+}
+
 .credit a {
   color: var(--accent);
   text-decoration: none;

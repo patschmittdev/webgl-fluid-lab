@@ -4,31 +4,79 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const page = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const match = /<p id="browser-note" hidden>([^<]+)<\/p>\s*<script>([\s\S]*?)<\/script>/.exec(page);
+const app = fs.readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");
+const inline = /<script>([\s\S]*?)<\/script>/.exec(page)[1];
+const fallback = app.slice(app.indexOf("function showWebGLUnavailable("), app.indexOf("function bootstrap("));
 
-// Runs the page's own inline script against a stub navigator and document.
-function noteShown(userAgent) {
-  const note = { hidden: true };
-  const document = { getElementById: (id) => (id === "browser-note" ? note : null) };
-  vm.runInNewContext(match[2], { navigator: { userAgent }, document });
-  return !note.hidden;
+function startup(userAgent) {
+  let onError;
+  const elements = {
+    "browser-note": { hidden: true, remove() { delete elements["browser-note"]; } },
+    "paint-hint": { hidden: false },
+    "lab-app": { addEventListener(name, fn) { if (name === "error") onError = fn; } },
+  };
+  const children = [];
+  const panel = {
+    set innerHTML(html) {
+      this.html = html;
+      delete elements["browser-note"];
+    },
+    append: node => children.push(node),
+    classList: { remove() {} },
+  };
+  const context = {
+    navigator: { userAgent },
+    document: { getElementById: id => elements[id], createElement: () => ({}) },
+    root: { replaceChildren() {} },
+    dismissHint: () => { elements["paint-hint"].hidden = true; },
+    showPanel: { classList: { add() {} } },
+    panel,
+  };
+  vm.runInNewContext(inline + "\n" + fallback, context);
+  return { elements, panel, children, failModule: () => onError?.(), failWebGL: context.showWebGLUnavailable };
 }
 
-test("the page carries a hidden Firefox note and the script that shows it", () => {
-  assert.ok(match, "index.html should keep the note, hidden, followed by its script");
-  assert.match(match[1], /Firefox/);
+const firefox = ["Mozilla/5.0 (Windows NT 10.0) Gecko/20100101 Firefox/146.0", "Mozilla/5.0 (Android 15; Mobile) Gecko/146.0 Firefox/146.0"];
+
+test("successful startup never shows a Firefox warning", () => {
+  assert.match(page, /id="browser-note" hidden/);
+  assert.match(page, /href="https:\/\/github.com\/patschmittdev\/webgl-fluid-lab\/issues\/7"/);
+  assert.match(page, /id="lab-app" src="\.\/assets\/app.js"/);
+  for (const ua of firefox) {
+    const { elements } = startup(ua);
+    assert.equal(elements["browser-note"].hidden, true);
+    assert.equal(elements["paint-hint"].hidden, false);
+  }
 });
 
-test("the note shows in Firefox on desktop and Android", () => {
-  assert.equal(noteShown("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0"), true);
-  assert.equal(noteShown("Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0"), true);
+test("the Firefox hint survives a failed WebGL start alongside the original error", () => {
+  for (const ua of firefox) {
+    const { elements, panel, children, failWebGL } = startup(ua);
+    const note = elements["browser-note"];
+    failWebGL("<driver message>");
+    assert.match(panel.html, /WebGL unavailable/);
+    assert.doesNotMatch(panel.html, /<driver message>/);
+    assert.equal(children[0].textContent, "<driver message>");
+    assert.equal(children[1], note);
+    assert.equal(note.hidden, false);
+    assert.equal(elements["paint-hint"].hidden, true);
+  }
 });
 
-test("the note stays hidden in Chromium browsers, Safari and Firefox on iOS", () => {
-  const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
-  assert.equal(noteShown(chrome), false);
-  assert.equal(noteShown(`${chrome} Edg/143.0.0.0`), false);
-  assert.equal(noteShown("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"), false);
-  // Firefox on iOS uses WebKit, not Gecko, and its user agent says FxiOS.
-  assert.equal(noteShown("Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/146.0 Mobile/15E148 Safari/605.1.15"), false);
+test("Firefox still gets advice if the app module cannot load", () => {
+  const { elements, failModule } = startup(firefox[0]);
+  failModule();
+  assert.equal(elements["browser-note"].hidden, false);
+  assert.equal(elements["paint-hint"].hidden, true);
+});
+
+test("Chromium, Safari and Firefox on iOS keep the ordinary startup error", () => {
+  for (const ua of ["Chrome/143.0", "Chrome/143.0 Edg/143.0", "Version/18.2 Safari/605.1.15", "FxiOS/146.0 Mobile/15E148 Safari/605.1.15"]) {
+    const { elements, children, failModule, failWebGL } = startup(ua);
+    failModule();
+    assert.equal(elements["browser-note"], undefined);
+    failWebGL("No WebGL2");
+    assert.equal(children.length, 1);
+    assert.equal(children[0].textContent, "No WebGL2");
+  }
 });
